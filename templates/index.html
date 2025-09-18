@@ -1,387 +1,282 @@
 <!DOCTYPE html>
 <html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>System Monitoring APD - Dashboard</title>
-    <link
-      href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css"
-      rel="stylesheet" />
-    <link
-      href="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/css/bootstrap.min.css"
-      rel="stylesheet" />
-    <link href="/static/css/ppe_style.css" rel="stylesheet" />
-  </head>
-  <body>
-    <nav class="navbar navbar-expand-lg navbar-dark bg-primary">
-      <div class="container-fluid">
-        <a class="navbar-brand" href="#">
-          <i class="fas fa-hard-hat me-2"></i>
-          System Monitoring APD
-        </a>
-        <div class="navbar-nav ms-auto">
-          <span class="navbar-text" id="system-status">
-            <i class="fas fa-circle text-success me-1"></i>
-            System Online
-          </span>
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>APD Monitoring</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+    <style>
+        body {
+            background: #f8f9fa;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+        
+        .container {
+            max-width: 1200px;
+            margin: 20px auto;
+        }
+        
+        .header {
+            text-align: center;
+            margin-bottom: 30px;
+            padding: 20px;
+            background: white;
+            border-radius: 10px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+        
+        .header h1 {
+            color: #333;
+            margin: 0;
+            font-size: 2rem;
+        }
+        
+        .main-content {
+            display: grid;
+            grid-template-columns: 2fr 1fr;
+            gap: 20px;
+        }
+        
+        .video-section {
+            background: white;
+            border-radius: 10px;
+            padding: 20px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+        
+        .video-container {
+            background: #000;
+            border-radius: 8px;
+            overflow: hidden;
+            margin-bottom: 20px;
+            min-height: 400px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        
+        .video-container img {
+            max-width: 100%;
+            max-height: 100%;
+        }
+        
+        .video-placeholder {
+            color: #fff;
+            text-align: center;
+        }
+        
+        .controls {
+            display: flex;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+        
+        .btn {
+            padding: 10px 20px;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            font-weight: 500;
+        }
+        
+        .btn-primary { background: #007bff; color: white; }
+        .btn-danger { background: #dc3545; color: white; }
+        .btn-success { background: #28a745; color: white; }
+        .btn-info { background: #17a2b8; color: white; }
+        .btn-secondary { background: #6c757d; color: white; }
+        
+        .btn:hover { opacity: 0.8; }
+        .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+        
+        .stats-section {
+            background: white;
+            border-radius: 10px;
+            padding: 20px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+        
+        .stat-item {
+            display: flex;
+            justify-content: space-between;
+            padding: 10px 0;
+            border-bottom: 1px solid #eee;
+        }
+        
+        .stat-item:last-child {
+            border-bottom: none;
+        }
+        
+        .stat-label {
+            font-weight: 500;
+            color: #666;
+        }
+        
+        .stat-value {
+            font-weight: 600;
+            color: #333;
+        }
+        
+        .status {
+            display: inline-block;
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            margin-right: 5px;
+        }
+        
+        .status-online { background: #28a745; }
+        .status-offline { background: #dc3545; }
+        
+        .confidence-slider {
+            margin: 20px 0;
+        }
+        
+        .slider {
+            width: 100%;
+            height: 6px;
+            border-radius: 3px;
+            background: #ddd;
+            outline: none;
+        }
+        
+        .slider::-webkit-slider-thumb {
+            appearance: none;
+            width: 20px;
+            height: 20px;
+            border-radius: 50%;
+            background: #007bff;
+            cursor: pointer;
+        }
+        
+        .notification {
+            position: fixed;
+            top: 20px;
+            right: 20px;
+            background: #333;
+            color: white;
+            padding: 15px 20px;
+            border-radius: 5px;
+            z-index: 1000;
+            max-width: 300px;
+        }
+        
+        .notification.success { background: #28a745; }
+        .notification.error { background: #dc3545; }
+        .notification.warning { background: #ffc107; color: #333; }
+        
+        @media (max-width: 768px) {
+            .main-content {
+                grid-template-columns: 1fr;
+            }
+            
+            .controls {
+                justify-content: center;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <!-- Header -->
+        <div class="header">
+            <h1><i class="fas fa-hard-hat"></i> APD Monitoring System</h1>
         </div>
-      </div>
-    </nav>
 
-    <div class="container-fluid mt-4">
-      <div class="row mb-4">
-        <div class="col-md-8">
-          <div class="card">
-            <div class="card-header">
-              <h5 class="mb-0">
-                <i class="fas fa-video me-2"></i>
-                Real-time Detection
-              </h5>
-            </div>
-            <div class="card-body">
-              <div class="video-container">
-                <div id="video-loading" class="video-loading" style="display: none;">
-                  <div class="spinner"></div>
-                  <div class="loading-text">Connecting to camera...</div>
+        <div class="main-content">
+            <!-- Video Section -->
+            <div class="video-section">
+                <div class="video-container">
+                    <img id="video-feed" src="/video_feed" alt="Camera Feed" style="display: none;">
+                    <div id="video-placeholder" class="video-placeholder">
+                        <i class="fas fa-video fa-2x mb-3"></i>
+                        <p>Camera tidak tersedia</p>
+                    </div>
                 </div>
-                <img
-                  id="video-feed"
-                  src="/video_feed"
-                  alt="Video Feed"
-                  class="video-feed" />
-                <div
-                  id="no-video"
-                  class="no-video-message"
-                  style="display: none">
-                  <i class="fas fa-video-slash fa-3x text-muted mb-3"></i>
-                  <p class="text-muted">Camera not available</p>
-                </div>
-              </div>
-              <div class="mt-3">
-                <button id="start-detection" class="btn btn-success me-2">
-                  <i class="fas fa-play me-1"></i>
-                  Start Detection
-                </button>
-                <button
-                  id="stop-detection"
-                  class="btn btn-danger me-2"
-                  disabled>
-                  <i class="fas fa-stop me-1"></i>
-                  Stop Detection
-                </button>
-                <button id="capture-image" class="btn btn-info me-2" disabled>
-                  <i class="fas fa-camera me-1"></i>
-                  Capture
-                </button>
-                <button id="refresh-stats" class="btn btn-outline-primary me-2">
-                  <i class="fas fa-sync-alt me-1"></i>
-                  Refresh
-                </button>
-                <button id="test-camera" class="btn btn-outline-info">
-                  <i class="fas fa-video me-1"></i>
-                  Test Camera
-                </button>
-              </div>
-              <div class="mt-3">
-                <label for="confidence-slider" class="form-label">
-                  <i class="fas fa-sliders-h me-1"></i>
-                  Confidence Threshold: <span id="confidence-value">0.1</span>
-                </label>
-                <input
-                  type="range"
-                  class="form-range"
-                  id="confidence-slider"
-                  min="0.1"
-                  max="1.0"
-                  step="0.05"
-                  value="0.1" />
-                <small class="text-muted"
-                  >Nilai lebih rendah = deteksi lebih sensitif</small
-                >
-              </div>
-            </div>
-          </div>
-        </div>
-        <div class="col-md-4">
-          <div class="card">
-            <div class="card-header">
-              <h5 class="mb-0">
-                <i class="fas fa-chart-line me-2"></i>
-                Detection Stats
-              </h5>
-            </div>
-            <div class="card-body">
-              <!-- Summary Stats Cards -->
-              <div class="row mb-3">
-                <div class="col-6">
-                  <div class="mini-stat-card">
-                    <div class="mini-stat-icon">
-                      <i class="fas fa-exclamation-triangle text-danger"></i>
-                    </div>
-                    <div class="mini-stat-content">
-                      <div class="mini-stat-label">Total Violations</div>
-                      <div class="mini-stat-value" id="total-violations">0</div>
-                    </div>
-                  </div>
-                </div>
-                <div class="col-6">
-                  <div class="mini-stat-card">
-                    <div class="mini-stat-icon">
-                      <i class="fas fa-calendar-day text-warning"></i>
-                    </div>
-                    <div class="mini-stat-content">
-                      <div class="mini-stat-label">Today's Violations</div>
-                      <div class="mini-stat-value" id="today-violations">0</div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-              <div class="row mb-3">
-                <div class="col-6">
-                  <div class="mini-stat-card">
-                    <div class="mini-stat-icon">
-                      <i class="fas fa-video text-info"></i>
-                    </div>
-                    <div class="mini-stat-content">
-                      <div class="mini-stat-label">Active Sessions</div>
-                      <div class="mini-stat-value" id="active-sessions">0</div>
-                    </div>
-                  </div>
-                </div>
-                <div class="col-6">
-                  <div class="mini-stat-card">
-                    <div class="mini-stat-icon">
-                      <i class="fas fa-check-circle text-success"></i>
-                    </div>
-                    <div class="mini-stat-content">
-                      <div class="mini-stat-label">Compliance Rate</div>
-                      <div class="mini-stat-value" id="complianceRate">
-                        100%
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
 
-              <hr class="my-3" />
-
-              <!-- Detection Stats -->
-              <div class="stat-item">
-                <span class="stat-label">Session ID:</span>
-                <span class="stat-value" id="session-id">-</span>
-              </div>
-              <div class="stat-item">
-                <span class="stat-label">System Uptime:</span>
-                <span class="stat-value" id="system-uptime">00:00:00</span>
-              </div>
-              <div class="stat-item">
-                <span class="stat-label">Frames Processed:</span>
-                <span class="stat-value" id="frame-count">0</span>
-              </div>
-              <div class="stat-item">
-                <span class="stat-label">Violations Detected:</span>
-                <span class="stat-value text-danger" id="violations-detected"
-                  >0</span
-                >
-              </div>
-              <div class="stat-item">
-                <span class="stat-label">FPS:</span>
-                <span class="stat-value" id="fps">0</span>
-              </div>
-              <div class="stat-item">
-                <span class="stat-label">Status:</span>
-                <span class="stat-value" id="detection-status">
-                  <span class="badge bg-secondary">Inactive</span>
-                </span>
-              </div>
-              <div class="stat-item">
-                <span class="stat-label">Helmets:</span>
-                <span class="stat-value text-success" id="helmet-count">0</span>
-              </div>
-              <div class="stat-item">
-                <span class="stat-label">Safety Vests:</span>
-                <span class="stat-value text-info" id="vest-count">0</span>
-              </div>
-              <div class="stat-item">
-                <span class="stat-label">No Helmets:</span>
-                <span class="stat-value text-danger" id="no-helmet-count"
-                  >0</span
-                >
-              </div>
-              <div class="stat-item">
-                <span class="stat-label">No Vests:</span>
-                <span class="stat-value text-warning" id="no-vest-count"
-                  >0</span
-                >
-              </div>
-              <div class="stat-item">
-                <span class="stat-label">Total PPE Items:</span>
-                <span class="stat-value text-success" id="total-ppe-items"
-                  >0</span
-                >
-              </div>
-              <div class="stat-item">
-                <span class="stat-label">Current Violations:</span>
-                <span
-                  class="stat-value text-danger"
-                  id="total-violations-current"
-                  >0</span
-                >
-              </div>
-              <div class="stat-item">
-                <span class="stat-label">Helmet Compliance:</span>
-                <span class="stat-value text-info" id="helmet-compliance-rate"
-                  >100%</span
-                >
-              </div>
-              <div class="stat-item">
-                <span class="stat-label">Vest Compliance:</span>
-                <span class="stat-value text-info" id="vest-compliance-rate"
-                  >100%</span
-                >
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- Violations and Analytics Row -->
-      <div class="row">
-        <div class="col-md-6">
-          <div class="card">
-            <div
-              class="card-header d-flex justify-content-between align-items-center">
-              <h5 class="mb-0">
-                <i class="fas fa-exclamation-triangle me-2"></i>
-                Recent Violations
-              </h5>
-              <button
-                class="btn btn-sm btn-outline-primary"
-                id="refresh-violations">
-                <i class="fas fa-sync-alt"></i>
-              </button>
-            </div>
-            <div class="card-body">
-              <div id="violations-list" class="violations-list">
-                <div class="text-center text-muted py-4">
-                  <i class="fas fa-inbox fa-2x mb-2"></i>
-                  <p>No violations detected yet</p>
+                <!-- Controls -->
+                <div class="controls">
+                    <button id="start-btn" class="btn btn-success">
+                        <i class="fas fa-play"></i> Start
+                    </button>
+                    <button id="stop-btn" class="btn btn-danger" disabled>
+                        <i class="fas fa-stop"></i> Stop
+                    </button>
+                    <button id="capture-btn" class="btn btn-primary">
+                        <i class="fas fa-camera"></i> Capture
+                    </button>
+                    <button id="test-camera" class="btn btn-info">
+                        <i class="fas fa-video"></i> Test Camera
+                    </button>
                 </div>
-              </div>
-              <div class="mt-3">
-                <small class="text-muted">
-                  <i class="fas fa-info-circle me-1"></i>
-                  Maximum 2 violations per person: No Helmet and/or No Safety
-                  Vest
-                </small>
-              </div>
-            </div>
-          </div>
-        </div>
-        <div class="col-md-6">
-          <div class="card">
-            <div class="card-header">
-              <h5 class="mb-0">
-                <i class="fas fa-chart-pie me-2"></i>
-                Violation Types
-              </h5>
-            </div>
-            <div class="card-body">
-              <div id="violation-chart-container">
-                <canvas id="violation-chart" width="400" height="200"></canvas>
-              </div>
-              <div
-                id="no-violation-data"
-                class="text-center text-muted py-4"
-                style="display: none">
-                <i class="fas fa-chart-pie fa-2x mb-2"></i>
-                <p>No violation data available</p>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
 
-      <!-- Export and Actions Row -->
-      <div class="row mt-4">
-        <div class="col-12">
-          <div class="card">
-            <div class="card-header">
-              <h5 class="mb-0">
-                <i class="fas fa-download me-2"></i>
-                Export & Actions
-              </h5>
-            </div>
-            <div class="card-body">
-              <div class="row">
-                <div class="col-md-6">
-                  <button
-                    class="btn btn-outline-success me-2"
-                    id="export-violations">
-                    <i class="fas fa-file-csv me-1"></i>
-                    Export Violations CSV
-                  </button>
-                  <button
-                    class="btn btn-outline-info me-2"
-                    id="generate-report">
-                    <i class="fas fa-file-pdf me-1"></i>
-                    Generate Report
-                  </button>
+                <!-- Confidence Slider -->
+                <div class="confidence-slider">
+                    <label>Confidence: <span id="confidence-value">0.1</span></label>
+                    <input type="range" class="slider" id="confidence-slider" 
+                           min="0.1" max="1.0" step="0.05" value="0.1">
                 </div>
-                <div class="col-md-6 text-end">
-                  <button
-                    class="btn btn-outline-warning me-2"
-                    id="cleanup-data">
-                    <i class="fas fa-broom me-1"></i>
-                    Cleanup Old Data
-                  </button>
-                  <button class="btn btn-outline-secondary" id="system-info">
-                    <i class="fas fa-info-circle me-1"></i>
-                    System Info
-                  </button>
-                </div>
-              </div>
             </div>
-          </div>
+
+            <!-- Stats Section -->
+            <div class="stats-section">
+                <h5 class="mb-3">Statistics</h5>
+                
+                <div class="stat-item">
+                    <span class="stat-label">Status:</span>
+                    <span class="stat-value">
+                        <span class="status" id="status-indicator"></span>
+                        <span id="status-text">Inactive</span>
+                    </span>
+                </div>
+                
+                <div class="stat-item">
+                    <span class="stat-label">Total Violations:</span>
+                    <span class="stat-value" id="total-violations">0</span>
+                </div>
+                
+                <div class="stat-item">
+                    <span class="stat-label">Today's Violations:</span>
+                    <span class="stat-value" id="today-violations">0</span>
+                </div>
+                
+                <div class="stat-item">
+                    <span class="stat-label">FPS:</span>
+                    <span class="stat-value" id="fps">0.0</span>
+                </div>
+                
+                <div class="stat-item">
+                    <span class="stat-label">Frames Processed:</span>
+                    <span class="stat-value" id="frames-processed">0</span>
+                </div>
+                
+                <div class="stat-item">
+                    <span class="stat-label">Helmets:</span>
+                    <span class="stat-value" id="helmet-count">0</span>
+                </div>
+                
+                <div class="stat-item">
+                    <span class="stat-label">Safety Vests:</span>
+                    <span class="stat-value" id="vest-count">0</span>
+                </div>
+                
+                <div class="stat-item">
+                    <span class="stat-label">No Helmets:</span>
+                    <span class="stat-value" id="no-helmet-count">0</span>
+                </div>
+                
+                <div class="stat-item">
+                    <span class="stat-label">No Vests:</span>
+                    <span class="stat-value" id="no-vest-count">0</span>
+                </div>
+            </div>
         </div>
-      </div>
     </div>
 
-    <!-- Modal for captured image -->
-    <div class="modal fade" id="imageModal" tabindex="-1">
-      <div class="modal-dialog modal-lg">
-        <div class="modal-content">
-          <div class="modal-header">
-            <h5 class="modal-title">Captured Image</h5>
-            <button
-              type="button"
-              class="btn-close"
-              data-bs-dismiss="modal"></button>
-          </div>
-          <div class="modal-body text-center">
-            <img
-              id="captured-image"
-              src=""
-              alt="Captured Image"
-              class="img-fluid" />
-          </div>
-          <div class="modal-footer">
-            <button
-              type="button"
-              class="btn btn-secondary"
-              data-bs-dismiss="modal">
-              Close
-            </button>
-            <button type="button" class="btn btn-primary" id="download-image">
-              Download
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
+    <!-- Notifications -->
+    <div id="notifications"></div>
 
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/js/bootstrap.bundle.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
     <script src="/static/js/ppe_dashboard.js"></script>
-  </body>
+</body>
 </html>
