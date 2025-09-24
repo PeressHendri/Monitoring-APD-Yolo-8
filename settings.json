@@ -1,9 +1,10 @@
 {
-  "camera_source": 1,
+  "camera_source": 0,
   "conf_threshold": 0.2,
   "alarm_enabled": true,
   "host": "0.0.0.0",
   "port": 5000,
-  "model_path": "runs/train/apd_detection_combined3/weights/best.pt",
+  "model_path": "weights/best.pt",
   "device": "cuda"
+
 }
