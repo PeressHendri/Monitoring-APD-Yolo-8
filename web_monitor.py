@@ -1,3 +1,11 @@
+#!/usr/bin/env python3
+"""
+Sistem Monitoring APD dengan Dual Model LENGKAP:
+1. Model APD: Deteksi Helmet, No_Helmet, Vest, No_Vest
+2. Model Strap: Deteksi Good, Bad-Loose, Bad-Buckle
+3. Fitur Lengkap: Video Feed, Kamera Control, Settings, History, dll
+"""
+
 from flask import Flask, render_template, Response, jsonify, request, send_from_directory
 import cv2
 import numpy as np
@@ -13,99 +21,78 @@ from collections import defaultdict
 
 app = Flask(__name__)
 
-class WebAPDMonitor:
-    def __init__(self, model_path="runs/train/apd_detection_combined3/weights/best.pt"):
+class DualModelAPDMonitor:
+    def __init__(self):
+        # Load settings
         self.settings_path = "settings.json"
-        self.settings = {
-            'camera_source': 0,
-            'conf_threshold': 0.2,
-            'alarm_enabled': True,
-            'host': '0.0.0.0',
-            'port': 5000,
-            'model_path': model_path,
-            'device': 'cpu'
-        }
-        self.load_settings()
-        # Gunakan model_path dari settings jika ada, fallback ke argumen
-        self.model_path = self.settings.get('model_path', model_path)
-        self.device = str(self.settings.get('device', 'cpu'))  # default ke CPU di lingkungan ini
-        self.model = YOLO(self.model_path)
-        self.conf_threshold = float(self.settings.get('conf_threshold', 0.1))  # Turunkan ke 0.1
-        self.alarm_enabled = bool(self.settings.get('alarm_enabled', True))
+        self.settings = self.load_settings()
+        
+        # Load kedua model dari settings
+        self.apd_model_path = self.settings.get('apd_model_path', "runs/train/apd_detection_combined3/weights/best.pt")
+        self.strap_model_path = self.settings.get('strap_model_path', "runs/train/apd_strap_finetuned/weights/best.pt")
+        
+        # Load model APD (sudah ada)
+        self.apd_model = YOLO(self.apd_model_path)
+        
+        # Load model Strap
+        if os.path.exists(self.strap_model_path):
+            self.strap_model = YOLO(self.strap_model_path)
+            self.strap_available = True
+        else:
+            print(f"⚠️ Model strap tidak ditemukan: {self.strap_model_path}")
+            self.strap_model = None
+            self.strap_available = False
+        
+        self.conf_threshold = self.settings.get('conf_threshold', 0.2)
+        self.alarm_enabled = self.settings.get('alarm_enabled', True)
+        self.show_frames_on_monitor = self.settings.get('show_frames_on_monitor', False)
         self.camera_source = self.settings.get('camera_source', 0)
         self.camera = None
         self.is_running = False
-        self.auto_start = True  # Otomatis mulai monitoring
-        self.last_camera_attempts = ""
-        self.last_camera_error = ""
-        self.debug = True  # Aktifkan debug mode
-        self.last_frame_time = time.time()
-        self.fps = 0.0
-        self.inference_ms = 0.0
-        self.last_global_alarm_ts = 0.0  # Batasi alarm global agar tidak terus berbunyi
         
         # Statistik
-        self.total_violations = 0
         self.current_helmet_count = 0
         self.current_no_helmet_count = 0
         self.current_vest_count = 0
         self.current_no_vest_count = 0
-        self.violations = {}
-        self.last_alarm_time = {}
-        self.alarm_cooldown = 3
-        # Cache pelanggaran terbaru berbasis lokasi untuk mencegah alarm berulang
-        # Bentuk: { key: { 'last_ts': float, 'classes': set([...]) } }
-        self.recent_violations = {}
-        
-        # Sistem tracking wajah
-        self.face_cascade = cv2.CascadeClassifier(cv2.data.haarcascades + 'haarcascade_frontalface_default.xml')
-        self.tracked_persons = {}  # {person_id: {'face_center': (x,y), 'last_seen': time, 'violations': set}}
-        self.person_counter = 0
-        self.tracking_threshold = 50  # Jarak maksimal untuk dianggap orang yang sama
+        self.current_good_strap_count = 0
+        self.current_bad_strap_count = 0
         
         # Sistem suara
         try:
             pygame.mixer.init()
+            self.alarm_sound = "alarm.wav"
+            if os.path.exists(self.alarm_sound):
+                pygame.mixer.music.load(self.alarm_sound)
+            else:
+                self.create_alarm_sound()
         except Exception as e:
             print(f"⚠️ Gagal init mixer: {e}")
-        self.alarm_sound = "alarm.wav"
-        self.setup_alarm()
         
-        # Database untuk riwayat
+        # Database
         self.init_database()
         
-        # Warm-up model untuk stabilitas awal
-        try:
-            dummy = np.zeros((480, 640, 3), dtype=np.uint8)
-            _ = self.model(dummy, conf=self.conf_threshold, verbose=False, device=self.device)
-            print("✅ Model warm-up selesai")
-        except Exception as e:
-            print(f"⚠️ Warm-up gagal: {e}")
+        # Mulai kamera otomatis
+        self.start_camera(self.camera_source)
         
-        # Mulai kamera otomatis sesuai settings
-        if self.auto_start:
-            self.start_camera(self.camera_source)
-        
-        print("🌐 Sistem Monitoring APD Siap!")
-    
-    def setup_alarm(self):
-        """Setup suara alarm"""
-        if os.path.exists(self.alarm_sound):
-            pygame.mixer.music.load(self.alarm_sound)
-            print("🔊 Suara alarm siap!")
+        print("🌐 Dual Model APD Monitor Siap!")
+        if self.strap_available:
+            print("✅ Model Strap tersedia")
         else:
-            self.create_alarm_sound()
-
+            print("⚠️ Model Strap tidak tersedia - hanya deteksi APD dasar")
+    
     def load_settings(self):
+        """Load settings dari file JSON"""
         try:
             if os.path.exists(self.settings_path):
                 with open(self.settings_path, 'r', encoding='utf-8') as f:
-                    data = json.load(f)
-                    self.settings.update(data)
+                    return json.load(f)
         except Exception as e:
             print(f"⚠️ Gagal memuat settings: {e}")
-
+        return {}
+    
     def save_settings(self):
+        """Save settings ke file JSON"""
         try:
             with open(self.settings_path, 'w', encoding='utf-8') as f:
                 json.dump(self.settings, f, ensure_ascii=False, indent=2)
@@ -122,7 +109,6 @@ class WebAPDMonitor:
             duration = 1.0
             frequency = 800
             
-            # Buat suara beep
             t = np.linspace(0, duration, int(sample_rate * duration), False)
             wave_data = np.sin(frequency * 2 * np.pi * t) * 0.4
             wave_data = (wave_data * 32767).astype(np.int16)
@@ -139,12 +125,11 @@ class WebAPDMonitor:
             print(f"⚠️ Menggunakan system beep: {e}")
     
     def init_database(self):
-        """Inisialisasi database SQLite untuk riwayat pelanggaran"""
+        """Inisialisasi database SQLite"""
         self.db_path = "apd_violations.db"
         conn = sqlite3.connect(self.db_path)
         cursor = conn.cursor()
         
-        # Buat tabel pelanggaran
         cursor.execute('''
             CREATE TABLE IF NOT EXISTS violations (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -159,98 +144,37 @@ class WebAPDMonitor:
         conn.commit()
         conn.close()
         
-        # Buat direktori untuk gambar pelanggaran
         self.violation_images_dir = "violation_images"
         os.makedirs(self.violation_images_dir, exist_ok=True)
-        
-        print("📊 Database diinisialisasi")
     
     def start_camera(self, camera_index=0):
-        """Mulai kamera. Dukungan index/RTSP/HTTP dan coba beberapa opsi di Windows."""
+        """Mulai kamera"""
         try:
-            self.last_camera_attempts = ""
-            self.last_camera_error = ""
-            print(f"🔍 Mencoba memulai kamera dengan index: {camera_index}")
+            self.stop_camera()  # Stop kamera lama dulu
+            self.camera_source = camera_index
             
-            # Jika source adalah URL
             if isinstance(camera_index, str):
-                print(f"🔍 Mencoba URL kamera: {camera_index}")
-                cap = cv2.VideoCapture(camera_index)
-                self.last_camera_attempts = camera_index
-                if cap.isOpened():
-                    self.camera = cap
+                self.camera = cv2.VideoCapture(camera_index)
+            else:
+                self.camera = cv2.VideoCapture(camera_index)
+            
+            if self.camera.isOpened():
+                ret, frame = self.camera.read()
+                if ret and frame is not None:
                     self.is_running = True
-                    print(f"✅ Kamera dimulai pada URL: {camera_index}")
+                    print(f"✅ Kamera dimulai pada: {camera_index}")
                     return True
                 else:
-                    cap.release()
-                    self.last_camera_error = "Gagal membuka URL kamera"
-                    print(f"❌ Gagal membuka kamera URL: {camera_index}")
+                    self.camera.release()
+                    self.camera = None
+                    print(f"❌ Kamera terbuka tapi tidak bisa membaca frame")
                     return False
-
-            tried = []
-            indices_to_try = [int(camera_index), 0, 1, 2, 3]
-            backends = [None]
-            
-            # Tambahkan lebih banyak backend untuk Windows
-            if hasattr(cv2, 'CAP_DSHOW'):
-                backends.append(cv2.CAP_DSHOW)
-            if hasattr(cv2, 'CAP_MSMF'):
-                backends.append(cv2.CAP_MSMF)
-            if hasattr(cv2, 'CAP_V4L2'):
-                backends.append(cv2.CAP_V4L2)
-                
-            print(f"🔍 Mencoba {len(indices_to_try)} index kamera dengan {len(backends)} backend")
-            
-            for idx in indices_to_try:
-                for backend in backends:
-                    try:
-                        if backend is None:
-                            cap = cv2.VideoCapture(idx)
-                            tried.append(f"({idx})")
-                        else:
-                            cap = cv2.VideoCapture(idx, backend)
-                            tried.append(f"({idx}, backend={backend})")
-                        
-                        if cap.isOpened():
-                            # Test apakah kamera benar-benar bisa membaca frame
-                            ret, frame = cap.read()
-                            if ret and frame is not None:
-                                self.camera = cap
-                                self.is_running = True
-                                self.camera_source = idx
-                                self.settings['camera_source'] = idx
-                                self.save_settings()
-                                print(f"✅ Kamera dimulai pada {tried[-1]} - Frame size: {frame.shape}")
-                                self.last_camera_attempts = ' '.join(tried)
-                                return True
-                            else:
-                                print(f"⚠️ Kamera {tried[-1]} terbuka tapi tidak bisa membaca frame")
-                                cap.release()
-                        else:
-                            cap.release()
-                    except Exception as e:
-                        print(f"⚠️ Error mencoba {tried[-1]}: {e}")
-                        if 'cap' in locals():
-                            cap.release()
-                            
-            self.last_camera_attempts = ' '.join(tried)
-            self.last_camera_error = "Semua index kamera gagal"
-            print(f"❌ Gagal membuka kamera. Dicoba: {self.last_camera_attempts}")
-            print(f"💡 Tips: Pastikan kamera tidak digunakan aplikasi lain")
-            return False
+            else:
+                print(f"❌ Gagal membuka kamera: {camera_index}")
+                return False
         except Exception as e:
             print(f"❌ Error kamera: {e}")
-            self.last_camera_error = str(e)
             return False
-
-    def set_camera_source(self, source):
-        """Set sumber kamera dan restart jika perlu."""
-        self.stop_camera()
-        self.camera_source = source
-        self.settings['camera_source'] = source
-        self.save_settings()
-        return self.start_camera(source)
     
     def stop_camera(self):
         """Hentikan kamera"""
@@ -260,290 +184,217 @@ class WebAPDMonitor:
             self.is_running = False
             print("📹 Kamera dihentikan")
     
-    def detect_faces(self, frame):
-        """Deteksi wajah dalam frame"""
-        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-        faces = self.face_cascade.detectMultiScale(gray, 1.1, 4)
-        return faces
-    
-    def find_closest_person(self, detection_center):
-        """Cari orang terdekat berdasarkan center deteksi"""
-        min_distance = float('inf')
-        closest_person_id = None
-        
-        for person_id, person_data in self.tracked_persons.items():
-            face_center = person_data['face_center']
-            distance = np.sqrt((detection_center[0] - face_center[0])**2 + 
-                             (detection_center[1] - face_center[1])**2)
-            
-            if distance < min_distance and distance < self.tracking_threshold:
-                min_distance = distance
-                closest_person_id = person_id
-        
-        return closest_person_id
-    
-    def create_new_person(self, face_center):
-        """Buat person ID baru"""
-        self.person_counter += 1
-        person_id = f"Person_{self.person_counter}"
-        self.tracked_persons[person_id] = {
-            'face_center': face_center,
-            'last_seen': time.time(),
-            'violations': set()  # Set untuk menyimpan jenis pelanggaran
-        }
-        return person_id
-    
     def process_frame(self, frame):
-        """Proses frame untuk deteksi dengan tracking wajah"""
-        if not self.is_running:
+        """Proses frame dengan kedua model"""
+        if frame is None:
             return frame, []
         
-        # Nonaktifkan deteksi wajah agar tidak bergantung pada wajah
-        faces = []
-        
-        # Jalankan inferensi YOLO
-        t0 = time.time()
-        results = self.model(frame, conf=self.conf_threshold, verbose=False, device=self.device)
-        t1 = time.time()
-        self.inference_ms = (t1 - t0) * 1000.0
-        # Hitung FPS dari waktu antar frame
-        dt = t1 - self.last_frame_time
-        if dt > 0:
-            self.fps = 1.0 / dt
-        self.last_frame_time = t1
-        
-        # Debug: Print class names yang tersedia
-        if self.debug and hasattr(self.model, 'names'):
-            print(f"🔍 Available classes: {self.model.names}")
-            print(f"🔍 Current confidence threshold: {self.conf_threshold}")
-            print(f"🔍 Model class mapping: {dict(self.model.names)}")
-        
         detections = []
-        helmet_count = 0
-        no_helmet_count = 0
-        vest_count = 0
-        no_vest_count = 0
+        violations = []
         
-        # Proses deteksi APD dengan tracking per person
-        new_violation_events = {}  # key -> set(types) baru pada frame ini
-        person_violations = {}  # Track violations per person
+        # Reset counters untuk frame ini
+        frame_helmet_count = 0
+        frame_no_helmet_count = 0
+        frame_vest_count = 0
+        frame_no_vest_count = 0
+        frame_good_strap_count = 0
+        frame_bad_strap_count = 0
         
-        for r in results:
+        # Model 1: Deteksi APD (Helmet, No_Helmet, Vest, No_Vest)
+        apd_results = self.apd_model(frame, conf=self.conf_threshold, verbose=False)
+        
+        for r in apd_results:
             if r.boxes is not None:
                 for box in r.boxes:
                     x1, y1, x2, y2 = box.xyxy[0].cpu().numpy().astype(int)
                     conf = float(box.conf[0])
                     cls = int(box.cls[0])
-                    class_name = self.model.names[cls]
-                    
-                    # Debug: Print deteksi
-                    if self.debug:
-                        print(f"Detected: {class_name} conf {conf:.2f}")
-                    
-                    detection_center = ((x1 + x2) // 2, (y1 + y2) // 2)
+                    class_name = self.apd_model.names[cls]
                     
                     detections.append({
                         'bbox': [x1, y1, x2, y2],
                         'confidence': conf,
                         'class': class_name,
-                        'center': detection_center
+                        'model': 'APD'
                     })
                     
-                    # Normalize class name untuk case-insensitive matching
-                    class_name_lower = class_name.lower()
-                    
-                    # Hitung deteksi untuk statistik
-                    if class_name_lower in ['helmet', 'helm']:
-                        helmet_count += 1
-                        print(f"🔍 DEBUG: Helmet detected with confidence {conf:.2f}")
-                    elif class_name_lower in ['no_helmet', 'no_helm', 'nohelmet', 'nohelm']:
-                        no_helmet_count += 1
-                        print(f"🔍 DEBUG: No_Helmet detected with confidence {conf:.2f}")
-                    elif class_name_lower in ['vest', 'safety_vest', 'safetyvest']:
-                        vest_count += 1
-                        print(f"🔍 DEBUG: Vest detected with confidence {conf:.2f}")
-                    elif class_name_lower in ['no_vest', 'no_vest', 'novest', 'no_safety_vest']:
-                        no_vest_count += 1
-                        print(f"🔍 DEBUG: No_Vest detected with confidence {conf:.2f}")
-                    
-                    # Debug: Tampilkan semua deteksi
-                    print(f"🔍 DEBUG: Detected '{class_name}' (normalized: '{class_name_lower}') with confidence {conf:.2f} at position {detection_center}")
-                    
-                    # Tracking pelanggaran per person (maksimal 2: No Helmet dan/atau No Vest)
-                    if class_name_lower in ['no_helmet', 'no_helm', 'nohelmet', 'nohelm', 'no_vest', 'no_vest', 'novest', 'no_safety_vest']:
-                        # Gunakan kunci berbasis lokasi untuk tracking person
-                        cell_x, cell_y = detection_center[0]//30, detection_center[1]//30
-                        person_key = f"PERSON:{cell_x}:{cell_y}"
-                        now_ts = time.time()
+                    # Update statistik APD
+                    if class_name.lower() in ['helmet', 'helm']:
+                        frame_helmet_count += 1
+                    elif class_name.lower() in ['no_helmet', 'no_helm']:
+                        frame_no_helmet_count += 1
+                        violations.append(f"Tidak Pakai Helm (conf: {conf:.2f})")
+                    elif class_name.lower() in ['vest', 'safety_vest']:
+                        frame_vest_count += 1
+                    elif class_name.lower() in ['no_vest', 'novest']:
+                        frame_no_vest_count += 1
+                        violations.append(f"Tidak Pakai Rompi (conf: {conf:.2f})")
+        
+        # Model 2: Deteksi Strap (jika tersedia)
+        if self.strap_available:
+            strap_results = self.strap_model(frame, conf=self.conf_threshold, verbose=False)
+            
+            for r in strap_results:
+                if r.boxes is not None:
+                    for box in r.boxes:
+                        x1, y1, x2, y2 = box.xyxy[0].cpu().numpy().astype(int)
+                        conf = float(box.conf[0])
+                        cls = int(box.cls[0])
+                        class_name = self.strap_model.names[cls]
                         
-                        # Inisialisasi person jika belum ada
-                        if person_key not in person_violations:
-                            person_violations[person_key] = {
-                                'last_ts': now_ts,
-                                'violations': set(),
-                                'center': detection_center
-                            }
+                        detections.append({
+                            'bbox': [x1, y1, x2, y2],
+                            'confidence': conf,
+                            'class': class_name,
+                            'model': 'STRAP'
+                        })
                         
-                        # Update person data
-                        person_data = person_violations[person_key]
-                        person_data['last_ts'] = now_ts
-                        person_data['center'] = detection_center
-                        
-                        # Tambahkan pelanggaran jika belum ada (maksimal 2 jenis)
-                        if class_name_lower in ['no_helmet', 'no_helm', 'nohelmet', 'nohelm'] and 'No_Helmet' not in person_data['violations']:
-                            if len(person_data['violations']) < 2:  # Maksimal 2 pelanggaran per person
-                                person_data['violations'].add('No_Helmet')
-                                new_violation_events.setdefault(person_key, set()).add('Tidak Pakai Helm')
-                                print(f"🚨 VIOLATION: {person_key} - Tidak Pakai Helm (confidence: {conf:.2f})")
-                        elif class_name_lower in ['no_vest', 'no_vest', 'novest', 'no_safety_vest'] and 'No_Vest' not in person_data['violations']:
-                            if len(person_data['violations']) < 2:  # Maksimal 2 pelanggaran per person
-                                person_data['violations'].add('No_Vest')
-                                new_violation_events.setdefault(person_key, set()).add('Tidak Pakai Rompi')
-                                print(f"🚨 VIOLATION: {person_key} - Tidak Pakai Rompi (confidence: {conf:.2f})")
+                        # Update statistik Strap
+                        if class_name.lower() in ['good']:
+                            frame_good_strap_count += 1
+                        elif class_name.lower() in ['bad-loose', 'bad-buckle']:
+                            frame_bad_strap_count += 1
+                            violations.append(f"Strap Helm Tidak Aman - {class_name} (conf: {conf:.2f})")
         
-        # Update statistik
-        self.current_helmet_count = helmet_count
-        self.current_no_helmet_count = no_helmet_count
-        self.current_vest_count = vest_count
-        self.current_no_vest_count = no_vest_count
+        # Update global counters
+        self.current_helmet_count = frame_helmet_count
+        self.current_no_helmet_count = frame_no_helmet_count
+        self.current_vest_count = frame_vest_count
+        self.current_no_vest_count = frame_no_vest_count
+        self.current_good_strap_count = frame_good_strap_count
+        self.current_bad_strap_count = frame_bad_strap_count
         
-        # Debug: Print total detections
-        if self.debug:
-            print(f"🔍 Total detections in frame: {len(detections)}")
-            print(f"🔍 Helmet: {helmet_count}, No Helmet: {no_helmet_count}, Vest: {vest_count}, No Vest: {no_vest_count}")
-            if new_violation_events:
-                print(f"🚨 NEW VIOLATIONS: {new_violation_events}")
+        # Trigger alarm jika ada pelanggaran
+        if violations and self.alarm_enabled:
+            self.trigger_alarm(violations, frame)
         
-        # Jika ada pelanggaran baru pada frame ini, bunyikan alarm sekali saja
-        if new_violation_events:
-            # Gabungkan deskripsi untuk logging
-            combined_descs = []
-            for key, types in new_violation_events.items():
-                combined_descs.append(" + ".join(sorted(types)))
-            combined_text = ", ".join(combined_descs)
-            
-            print(f"🚨 ALARM TRIGGERED: {combined_text}")
-            
-            # Putar alarm.wav maksimal 1x per 3 detik (hindari overlap dan bunyi terus)
-            if getattr(self, 'alarm_enabled', True):
-                now_ts = time.time()
-                if now_ts - self.last_global_alarm_ts >= max(1.0, float(self.alarm_cooldown)):
-                    try:
-                        if not pygame.mixer.music.get_busy():
-                            self.play_alarm_3_seconds()
-                        else:
-                            # Jika sedang berbunyi, biarkan selesai (maks 3 detik)
-                            pass
-                    except Exception:
-                        self.play_alarm_3_seconds()
-                    self.last_global_alarm_ts = now_ts
-            
-            # Tambah total pelanggaran sebanyak jumlah person yang melanggar (bukan per jenis pelanggaran)
-            self.total_violations += len(new_violation_events)
-            
-            # Log pelanggaran untuk setiap person
-            if frame is not None:
-                for key, types in new_violation_events.items():
-                    # Buat person_id yang lebih readable
-                    person_id = f"Person_{key.split(':')[1]}_{key.split(':')[2]}"
-                    violation_text = " + ".join(sorted(types))
-                    self.log_violation(person_id, violation_text, 1.0, frame)
-                    
-                    # Update recent_violations untuk cleanup
-                    self.recent_violations[key] = {
-                        'last_ts': time.time(),
-                        'classes': set(types)
-                    }
-
-        # Bersihkan cache pelanggaran lama (lebih dari 15 detik)
-        cleanup_now = time.time()
-        # Struktur entry: { 'last_ts': float, 'classes': set([...]) }
-        keys_to_remove = [k for k, v in self.recent_violations.items() if cleanup_now - v.get('last_ts', 0) > 15]
-        for k in keys_to_remove:
-            del self.recent_violations[k]
+        # Gambar deteksi (sesuai setting)
+        frame = self.draw_detections(frame, detections, show_frames=self.show_frames_on_monitor)
         
-        # Gambar deteksi APD
-        for i, detection in enumerate(detections):
+        return frame, detections
+    
+    def draw_detections(self, frame, detections, show_frames=True):
+        """Gambar bounding box dan label (opsional untuk layar monitor)"""
+        if not show_frames:
+            return frame
+            
+        for detection in detections:
             x1, y1, x2, y2 = detection['bbox']
             conf = detection['confidence']
             class_name = detection['class']
+            model = detection['model']
             
-            # Warna berdasarkan class name yang dinormalisasi
-            class_name_lower = class_name.lower()
-            if class_name_lower in ['helmet', 'helm']:
-                color = (0, 255, 0)  # Hijau
-            elif class_name_lower in ['vest', 'safety_vest', 'safetyvest']:
-                color = (0, 255, 255)  # Kuning
-            elif class_name_lower in ['no_helmet', 'no_helm', 'nohelmet', 'nohelm']:
-                color = (0, 0, 255)  # Merah
-            elif class_name_lower in ['no_vest', 'no_vest', 'novest', 'no_safety_vest']:
-                color = (255, 0, 255)  # Magenta
-            else:
-                color = (128, 128, 128)  # Abu-abu untuk class yang tidak dikenal
+            # Warna berdasarkan model dan class
+            if model == 'APD':
+                if class_name.lower() in ['helmet', 'helm']:
+                    color = (0, 255, 0)  # Hijau
+                elif class_name.lower() in ['vest', 'safety_vest']:
+                    color = (0, 255, 255)  # Kuning
+                elif class_name.lower() in ['no_helmet', 'no_helm']:
+                    color = (0, 0, 255)  # Merah
+                elif class_name.lower() in ['no_vest', 'novest']:
+                    color = (255, 0, 255)  # Magenta
+                else:
+                    color = (128, 128, 128)
+            else:  # STRAP model
+                if class_name.lower() in ['good']:
+                    color = (0, 255, 0)  # Hijau
+                elif class_name.lower() in ['bad-loose', 'bad-buckle']:
+                    color = (255, 165, 0)  # Orange
+                else:
+                    color = (128, 128, 128)
             
             # Gambar bounding box
             cv2.rectangle(frame, (x1, y1), (x2, y2), color, 3)
             
-            # Gambar label dengan background
+            # Gambar label
             label = f"{class_name} {conf:.2f}"
             label_size = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.7, 2)[0]
             cv2.rectangle(frame, (x1, y1-30), (x1 + label_size[0], y1), color, -1)
             cv2.putText(frame, label, (x1, y1-10), 
                        cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
         
-        return frame, detections
+        return frame
     
-    def trigger_alarm(self, person_id, violation_type, confidence, frame=None):
-        """Trigger alarm untuk pelanggaran dengan tracking yang lebih baik"""
-        current_time = time.time()
-        
-        # Cek apakah orang ini sudah trigger alarm baru-baru ini (dalam 5 detik)
-        if person_id in self.last_alarm_time:
-            if current_time - self.last_alarm_time[person_id] < 5:
-                return  # Jangan trigger alarm lagi untuk orang yang sama
-        
-        # Update waktu alarm untuk orang ini
-        self.last_alarm_time[person_id] = current_time
-        self.violations[person_id] = self.violations.get(person_id, 0) + 1
-        self.total_violations += 1
-        
-        # Putar suara alarm selama 3 detik menggunakan alarm.wav
-        self.play_alarm_3_seconds()
-        
-        # Log pelanggaran ke database dengan gambar
-        self.log_violation(person_id, violation_type, confidence, frame)
-        
-        # Tampilkan informasi tracking
-        if person_id in self.tracked_persons:
-            violations = self.tracked_persons[person_id]['violations']
-            print(f"🚨 ALARM! {person_id} - {violation_type}! (Pelanggaran: {list(violations)})")
-        else:
-            print(f"🚨 ALARM! {person_id} - {violation_type}! (Pelanggaran #{self.violations[person_id]})")
-    
-    def play_alarm_3_seconds(self):
-        """Putar suara alarm selama 3 detik menggunakan alarm.wav"""
+    def trigger_alarm(self, violations, frame):
+        """Trigger alarm untuk pelanggaran"""
         try:
-            # Putar file alarm.wav
             pygame.mixer.music.play()
+            print(f"🚨 ALARM: {', '.join(violations)}")
             
-            # Hentikan alarm setelah 3 detik
-            def stop_alarm():
-                time.sleep(3)
-                pygame.mixer.music.stop()
+            # Log ke database
+            timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            violation_text = " | ".join(violations)
             
-            # Jalankan stop alarm di thread terpisah
-            alarm_thread = threading.Thread(target=stop_alarm)
-            alarm_thread.daemon = True
-            alarm_thread.start()
+            # Buat frame dengan deteksi untuk capture pelanggaran
+            violation_frame = frame.copy()
+            
+            # Proses frame lagi untuk mendapatkan deteksi pelanggaran saja
+            detections = []
+            apd_results = self.apd_model(frame, conf=self.conf_threshold, verbose=False)
+            
+            for r in apd_results:
+                if r.boxes is not None:
+                    for box in r.boxes:
+                        cls = int(box.cls[0])
+                        class_name = self.apd_model.names[cls]
+                        
+                        # Hanya gambar deteksi pelanggaran
+                        if class_name.lower() in ['no_helmet', 'no_helm', 'no_vest', 'novest']:
+                            x1, y1, x2, y2 = box.xyxy[0].cpu().numpy().astype(int)
+                            conf = float(box.conf[0])
+                            detections.append({
+                                'bbox': [x1, y1, x2, y2],
+                                'confidence': conf,
+                                'class': class_name,
+                                'model': 'APD'
+                            })
+            
+            # Deteksi strap pelanggaran
+            if self.strap_available:
+                strap_results = self.strap_model(frame, conf=self.conf_threshold, verbose=False)
+                
+                for r in strap_results:
+                    if r.boxes is not None:
+                        for box in r.boxes:
+                            cls = int(box.cls[0])
+                            class_name = self.strap_model.names[cls]
+                            
+                            # Hanya gambar deteksi pelanggaran strap
+                            if class_name.lower() in ['bad-loose', 'bad-buckle']:
+                                x1, y1, x2, y2 = box.xyxy[0].cpu().numpy().astype(int)
+                                conf = float(box.conf[0])
+                                detections.append({
+                                    'bbox': [x1, y1, x2, y2],
+                                    'confidence': conf,
+                                    'class': class_name,
+                                    'model': 'STRAP'
+                                })
+            
+            # Gambar frame dengan deteksi pelanggaran untuk capture
+            violation_frame = self.draw_detections(violation_frame, detections, show_frames=True)
+            
+            # Simpan gambar pelanggaran dengan frame
+            image_filename = f"violation_{int(time.time())}.jpg"
+            image_path = os.path.join(self.violation_images_dir, image_filename)
+            cv2.imwrite(image_path, violation_frame)
+            
+            # Simpan ke database
+            conn = sqlite3.connect(self.db_path)
+            cursor = conn.cursor()
+            cursor.execute('''
+                INSERT INTO violations (person_id, timestamp, violation_type, confidence, image_path)
+                VALUES (?, ?, ?, ?, ?)
+            ''', ("DualModel", timestamp, violation_text, 1.0, image_path))
+            conn.commit()
+            conn.close()
             
         except Exception as e:
-            print(f"Error memutar alarm: {e}")
-            print("\a")  # System beep sebagai fallback
+            print(f"Error triggering alarm: {e}")
     
     def get_frame(self):
         """Ambil frame dari kamera"""
         if self.camera is None or not self.is_running:
-            # Buat frame hitam jika tidak ada kamera
             frame = np.zeros((480, 640, 3), dtype=np.uint8)
             cv2.putText(frame, "Kamera tidak tersedia", (50, 240), 
                        cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 255, 255), 2)
@@ -552,19 +403,16 @@ class WebAPDMonitor:
         try:
             ret, frame = self.camera.read()
             if not ret or frame is None:
-                # Buat frame error
                 frame = np.zeros((480, 640, 3), dtype=np.uint8)
                 cv2.putText(frame, "Error membaca frame", (50, 240), 
                            cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 0, 255), 2)
                 return frame
             
-            # Proses frame
             frame, detections = self.process_frame(frame)
             return frame
             
         except Exception as e:
             print(f"⚠️ Error in get_frame: {e}")
-            # Buat frame error
             frame = np.zeros((480, 640, 3), dtype=np.uint8)
             cv2.putText(frame, f"Camera Error: {str(e)[:30]}", (10, 240), 
                        cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
@@ -576,10 +424,8 @@ class WebAPDMonitor:
             try:
                 frame = self.get_frame()
                 
-                # Encode frame sebagai JPEG
                 ret, buffer = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
                 if not ret:
-                    # Buat frame error jika encode gagal
                     error_frame = np.zeros((480, 640, 3), dtype=np.uint8)
                     cv2.putText(error_frame, "Encode Error", (50, 240), 
                                cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 0, 255), 2)
@@ -595,57 +441,44 @@ class WebAPDMonitor:
                 
             except Exception as e:
                 print(f"⚠️ Error in generate_frames: {e}")
-                # Buat frame error
-                error_frame = np.zeros((480, 640, 3), dtype=np.uint8)
-                cv2.putText(error_frame, f"Stream Error: {str(e)[:50]}", (10, 240), 
-                           cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
-                try:
-                    ret, buffer = cv2.imencode('.jpg', error_frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
-                    if ret:
-                        frame_bytes = buffer.tobytes()
-                        yield (b'--frame\r\n'
-                               b'Content-Type: image/jpeg\r\n\r\n' + frame_bytes + b'\r\n')
-                except:
-                    pass
-                time.sleep(1)  # Wait 1 second before retry
+                time.sleep(1)
     
-    def log_violation(self, person_id, violation_type, confidence, frame):
-        """Log pelanggaran ke database"""
-        try:
-            timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            
-            # Simpan gambar pelanggaran
-            image_filename = f"violation_{person_id}_{int(time.time())}.jpg"
-            image_path = os.path.join(self.violation_images_dir, image_filename)
-            
-            if frame is not None:
-                cv2.imwrite(image_path, frame)
-            
-            # Simpan ke database
-            conn = sqlite3.connect(self.db_path)
-            cursor = conn.cursor()
-            cursor.execute('''
-                INSERT INTO violations (person_id, timestamp, violation_type, confidence, image_path)
-                VALUES (?, ?, ?, ?, ?)
-            ''', (person_id, timestamp, violation_type, confidence, image_path))
-            conn.commit()
-            conn.close()
-            
-        except Exception as e:
-            print(f"Error logging violation: {e}")
+    def get_status(self):
+        """Dapatkan status sistem"""
+        total_detections = (self.current_helmet_count + self.current_no_helmet_count + 
+                           self.current_vest_count + self.current_no_vest_count)
+        
+        if self.strap_available:
+            total_detections += (self.current_good_strap_count + self.current_bad_strap_count)
+        
+        return {
+            'is_running': self.is_running,
+            'apd_model_loaded': True,
+            'strap_model_loaded': self.strap_available,
+            'helmet_count': self.current_helmet_count,
+            'no_helmet_count': self.current_no_helmet_count,
+            'vest_count': self.current_vest_count,
+            'no_vest_count': self.current_no_vest_count,
+            'good_strap_count': self.current_good_strap_count,
+            'bad_strap_count': self.current_bad_strap_count,
+            'total_detections': total_detections,
+            'conf_threshold': self.conf_threshold,
+            'alarm_enabled': self.alarm_enabled,
+            'show_frames_on_monitor': self.show_frames_on_monitor,
+            'camera_source': self.camera_source,
+            'timestamp': datetime.now().isoformat()
+        }
 
 # Instance monitor global
-monitor = WebAPDMonitor()
+monitor = DualModelAPDMonitor()
 
 @app.route('/')
 def index():
-    """Halaman utama"""
     return render_template('index.html')
 
 @app.route('/video_feed')
 def video_feed():
     """Route streaming video"""
-    # Auto-start kamera jika belum berjalan
     if not monitor.is_running:
         monitor.start_camera(0)
     return Response(monitor.generate_frames(),
@@ -658,82 +491,55 @@ def api_video_feed():
 
 @app.route('/api/status')
 def api_status():
-    """API untuk mendapatkan status saat ini"""
-    # Hitung compliance rate
-    total_detections = monitor.current_helmet_count + monitor.current_no_helmet_count + monitor.current_vest_count + monitor.current_no_vest_count
-    compliant_detections = monitor.current_helmet_count + monitor.current_vest_count
-    compliance_rate = (compliant_detections / total_detections * 100) if total_detections > 0 else 100
-    
-    # Hitung statistik tambahan
-    total_ppe_items = monitor.current_helmet_count + monitor.current_vest_count
-    total_violations = monitor.current_no_helmet_count + monitor.current_no_vest_count
-    total_detections = total_ppe_items + total_violations
-    
+    return jsonify(monitor.get_status())
+
+@app.route('/api/test_models')
+def api_test_models():
+    """Test apakah kedua model bisa dimuat"""
     return jsonify({
-        'is_running': monitor.is_running,
-        'helmet_count': monitor.current_helmet_count,
-        'no_helmet_count': monitor.current_no_helmet_count,
-        'vest_count': monitor.current_vest_count,
-        'no_vest_count': monitor.current_no_vest_count,
-        'total_violations': monitor.total_violations,
-        'violations': monitor.violations,
-        'fps': round(monitor.fps, 1),
-        'inference_ms': round(monitor.inference_ms, 1),
-        'alarm_enabled': getattr(monitor, 'alarm_enabled', True),
-        'camera_attempts': monitor.last_camera_attempts,
-        'camera_error': monitor.last_camera_error,
-        'conf_threshold': monitor.conf_threshold,
-        'compliance_rate': round(compliance_rate, 1),
-        'total_workers': total_detections,
-        'total_ppe_items': total_ppe_items,
-        'total_violations_current': total_violations,
-        'helmet_compliance_rate': round((monitor.current_helmet_count / (monitor.current_helmet_count + monitor.current_no_helmet_count) * 100) if (monitor.current_helmet_count + monitor.current_no_helmet_count) > 0 else 100, 1),
-        'vest_compliance_rate': round((monitor.current_vest_count / (monitor.current_vest_count + monitor.current_no_vest_count) * 100) if (monitor.current_vest_count + monitor.current_no_vest_count) > 0 else 100, 1),
-        'timestamp': datetime.now().isoformat()
+        'apd_model': os.path.exists(monitor.apd_model_path),
+        'strap_model': os.path.exists(monitor.strap_model_path),
+        'apd_model_path': monitor.apd_model_path,
+        'strap_model_path': monitor.strap_model_path
     })
 
-@app.route('/api/start')
+@app.route('/api/start', methods=['POST'])
 def api_start():
-    """Mulai monitoring"""
-    if monitor.start_camera(monitor.camera_source):
-        return jsonify({'status': 'success', 'message': 'Monitoring dimulai'})
-    else:
-        return jsonify({'status': 'error', 'message': 'Gagal memulai monitoring', 'attempts': monitor.last_camera_attempts, 'error': monitor.last_camera_error})
+    """Start detection"""
+    try:
+        monitor.is_running = True
+        return jsonify({'status': 'success', 'message': 'Detection started'})
+    except Exception as e:
+        return jsonify({'status': 'error', 'message': str(e)})
 
-@app.route('/api/stop')
+@app.route('/api/stop', methods=['POST'])
 def api_stop():
-    """Hentikan monitoring"""
-    monitor.stop_camera()
-    return jsonify({'status': 'success', 'message': 'Monitoring dihentikan'})
-
-@app.route('/api/reset')
-def api_reset():
-    """Reset statistik dan tracking data"""
-    monitor.total_violations = 0
-    monitor.violations = {}
-    monitor.last_alarm_time = {}
-    monitor.tracked_persons = {}
-    monitor.person_counter = 0
-    return jsonify({'status': 'success', 'message': 'Statistik dan tracking data direset'})
+    """Stop detection"""
+    try:
+        monitor.is_running = False
+        return jsonify({'status': 'success', 'message': 'Detection stopped'})
+    except Exception as e:
+        return jsonify({'status': 'error', 'message': str(e)})
 
 @app.route('/api/set_camera', methods=['POST'])
 def api_set_camera():
+    """Set sumber kamera"""
     data = request.get_json(silent=True) or {}
     source = data.get('source', 0)
-    # Convert numeric strings to int index
     try:
         if isinstance(source, str) and source.isdigit():
             source = int(source)
     except Exception:
         pass
-    ok = monitor.set_camera_source(source)
+    ok = monitor.start_camera(source)
     if ok:
         return jsonify({'status': 'success', 'message': 'Sumber kamera diset', 'source': source})
     else:
-        return jsonify({'status': 'error', 'message': 'Gagal set sumber kamera', 'attempts': monitor.last_camera_attempts, 'error': monitor.last_camera_error})
+        return jsonify({'status': 'error', 'message': 'Gagal set sumber kamera'})
 
 @app.route('/api/set_conf', methods=['POST'])
 def api_set_conf():
+    """Set confidence threshold"""
     data = request.get_json(silent=True) or {}
     try:
         conf = float(data.get('conf_threshold', monitor.conf_threshold))
@@ -747,6 +553,7 @@ def api_set_conf():
 
 @app.route('/api/set_alarm', methods=['POST'])
 def api_set_alarm():
+    """Set alarm enabled/disabled"""
     data = request.get_json(silent=True) or {}
     enabled = bool(data.get('enabled', True))
     monitor.alarm_enabled = enabled
@@ -754,16 +561,26 @@ def api_set_alarm():
     monitor.save_settings()
     return jsonify({'status': 'success', 'alarm_enabled': enabled})
 
-@app.route('/health')
-def health():
-    ok = monitor.is_running and monitor.camera is not None
-    return jsonify({
-        'ok': ok,
-        'is_running': monitor.is_running,
-        'camera_ok': bool(monitor.camera is not None),
-        'fps': round(monitor.fps, 1),
-        'inference_ms': round(monitor.inference_ms, 1)
-    }), (200 if ok else 503)
+@app.route('/api/set_frames', methods=['POST'])
+def api_set_frames():
+    """Set tampilkan frame di monitor atau tidak"""
+    data = request.get_json(silent=True) or {}
+    show_frames = bool(data.get('show_frames', False))
+    monitor.show_frames_on_monitor = show_frames
+    monitor.settings['show_frames_on_monitor'] = show_frames
+    monitor.save_settings()
+    return jsonify({'status': 'success', 'show_frames_on_monitor': show_frames})
+
+@app.route('/api/reset')
+def api_reset():
+    """Reset statistik"""
+    monitor.current_helmet_count = 0
+    monitor.current_no_helmet_count = 0
+    monitor.current_vest_count = 0
+    monitor.current_no_vest_count = 0
+    monitor.current_good_strap_count = 0
+    monitor.current_bad_strap_count = 0
+    return jsonify({'status': 'success', 'message': 'Statistik direset'})
 
 @app.route('/api/history')
 def api_history():
@@ -788,11 +605,6 @@ def api_history():
         ]
     })
 
-@app.route('/history')
-def history_page():
-    """Halaman riwayat"""
-    return render_template('history.html')
-
 @app.route('/violation_image/<path:filename>')
 def violation_image(filename):
     """Serve gambar pelanggaran"""
@@ -811,40 +623,19 @@ def static_files(filename):
     """Serve static files"""
     return send_from_directory('static', filename)
 
-@app.route('/alarm.wav')
-def alarm_sound():
-    """Serve alarm sound file"""
-    return send_from_directory('.', 'alarm.wav', mimetype='audio/wav')
-
-@app.route('/api/test_camera')
-def api_test_camera():
-    """Test kamera yang tersedia"""
-    available_cameras = []
-    
-    for i in range(5):  # Test index 0-4
-        try:
-            cap = cv2.VideoCapture(i)
-            if cap.isOpened():
-                ret, frame = cap.read()
-                if ret and frame is not None:
-                    available_cameras.append({
-                        'index': i,
-                        'resolution': f"{frame.shape[1]}x{frame.shape[0]}",
-                        'status': 'Working'
-                    })
-                cap.release()
-        except Exception as e:
-            pass
-    
+@app.route('/health')
+def health():
+    """Health check"""
+    ok = monitor.is_running and monitor.camera is not None
     return jsonify({
-        'status': 'success',
-        'available_cameras': available_cameras,
-        'total_found': len(available_cameras)
-    })
+        'ok': ok,
+        'is_running': monitor.is_running,
+        'camera_ok': bool(monitor.camera is not None),
+        'apd_model_loaded': True,
+        'strap_model_loaded': monitor.strap_available
+    }), (200 if ok else 503)
 
 if __name__ == '__main__':
     print("Server dimulai di http://localhost:5000")
     print("Buka browser dan akses http://localhost:5000")
-    print("Tekan Ctrl+C untuk menghentikan server")
-    
     app.run(host='0.0.0.0', port=5000, debug=False)
