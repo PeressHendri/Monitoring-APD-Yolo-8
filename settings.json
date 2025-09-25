@@ -4,7 +4,8 @@
   "alarm_enabled": true,
   "host": "0.0.0.0",
   "port": 5000,
-  "model_path": "weights/best.pt",
+  "apd_model_path": "runs/train/apd_detection_combined3/weights/best.pt",
+  "strap_model_path": "runs/train/apd_strap_finetuned/weights/best.pt",
+  "show_frames_on_monitor": false,
   "device": "cuda"
-
 }
