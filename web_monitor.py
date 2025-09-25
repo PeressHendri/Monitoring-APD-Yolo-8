@@ -1,11 +1,3 @@
-#!/usr/bin/env python3
-"""
-Sistem Monitoring APD dengan Dual Model LENGKAP:
-1. Model APD: Deteksi Helmet, No_Helmet, Vest, No_Vest
-2. Model Strap: Deteksi Good, Bad-Loose, Bad-Buckle
-3. Fitur Lengkap: Video Feed, Kamera Control, Settings, History, dll
-"""
-
 from flask import Flask, render_template, Response, jsonify, request, send_from_directory
 import cv2
 import numpy as np
