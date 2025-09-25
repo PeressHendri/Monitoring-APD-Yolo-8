@@ -4,8 +4,13 @@
   "alarm_enabled": true,
   "host": "0.0.0.0",
   "port": 5000,
-  "apd_model_path": "runs/train/apd_detection_combined3/weights/best.pt",
-  "strap_model_path": "runs/train/apd_strap_finetuned/weights/best.pt",
   "show_frames_on_monitor": false,
-  "device": "cuda"
+  "device": "cuda",
+  "models": [
+    "runs/train/chinstrap_v9i/weights/best.pt",
+    "runs/train/apd_strap_finetuned/weights/best.pt",
+    "runs/train/apd_detection_combined3/weights/best.pt"
+  ],
+  "active_model_path": "runs/train/chinstrap_v9i/weights/best.pt",
+  "ensemble_enabled": true
 }
