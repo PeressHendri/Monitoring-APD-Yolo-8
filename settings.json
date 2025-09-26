@@ -4,8 +4,9 @@
   "alarm_enabled": true,
   "host": "0.0.0.0",
   "port": 5000,
+  "model_path": "runs/train/chinstrap_v9i/weights/best.pt",
+  "device": "cpu",
   "show_frames_on_monitor": false,
-  "device": "cuda",
   "models": [
     "runs/train/chinstrap_v9i/weights/best.pt",
     "runs/train/apd_strap_finetuned/weights/best.pt",

@@ -650,7 +650,7 @@ class WebAPDMonitor:
             if not ret or frame is None:
                 # Buat frame error
                 frame = np.zeros((480, 640, 3), dtype=np.uint8)
-                cv2.putText(frame, "Error membaca frame", (50, 240), 
+                cv2.putText(frame, "Kesalahan membaca frame", (50, 240), 
                            cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 0, 255), 2)
                 return frame
             
@@ -662,7 +662,7 @@ class WebAPDMonitor:
             print(f"⚠️ Error in get_frame: {e}")
             # Buat frame error
             frame = np.zeros((480, 640, 3), dtype=np.uint8)
-            cv2.putText(frame, f"Camera Error: {str(e)[:30]}", (10, 240), 
+            cv2.putText(frame, f"Kesalahan Kamera: {str(e)[:30]}", (10, 240), 
                        cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
             return frame
     
@@ -677,7 +677,7 @@ class WebAPDMonitor:
                 if not ret:
                     # Buat frame error jika encode gagal
                     error_frame = np.zeros((480, 640, 3), dtype=np.uint8)
-                    cv2.putText(error_frame, "Encode Error", (50, 240), 
+                    cv2.putText(error_frame, "Kesalahan Encode", (50, 240), 
                                cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 0, 255), 2)
                     ret, buffer = cv2.imencode('.jpg', error_frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
                     if not ret:
@@ -693,7 +693,7 @@ class WebAPDMonitor:
                 print(f"⚠️ Error in generate_frames: {e}")
                 # Buat frame error
                 error_frame = np.zeros((480, 640, 3), dtype=np.uint8)
-                cv2.putText(error_frame, f"Stream Error: {str(e)[:50]}", (10, 240), 
+                cv2.putText(error_frame, f"Kesalahan Stream: {str(e)[:50]}", (10, 240), 
                            cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
                 try:
                     ret, buffer = cv2.imencode('.jpg', error_frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
