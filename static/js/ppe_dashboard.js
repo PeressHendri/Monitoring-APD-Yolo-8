@@ -578,8 +578,25 @@ class PPEDashboard {
     }
 
     showNotification(message, type = 'info') {
-        // Disable on-screen notifications; log for debugging only
         try { console.log(`[${type}]`, message); } catch (_) {}
+        try {
+            const container = document.getElementById('notifications');
+            if (!container) return;
+
+            const alert = document.createElement('div');
+            alert.className = `alert alert-${type}`;
+            alert.role = 'alert';
+            alert.style.margin = '0';
+            alert.style.minWidth = '260px';
+            alert.innerHTML = typeof message === 'string' ? message : String(message);
+
+            container.appendChild(alert);
+
+            // Auto dismiss after 3 seconds
+            setTimeout(() => {
+                try { alert.remove(); } catch (_) {}
+            }, 3000);
+        } catch (_) {}
     }
 
     // Export functions

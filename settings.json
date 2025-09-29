@@ -1,17 +1,16 @@
 {
   "camera_source": 0,
-  "conf_threshold": 0.2,
+  "conf_threshold": 0.55,
   "alarm_enabled": true,
   "host": "0.0.0.0",
   "port": 5000,
   "model_path": "runs/train/chinstrap_v9i/weights/best.pt",
-  "device": "cpu",
+  "device": "cuda",
   "show_frames_on_monitor": false,
   "models": [
-    "runs/train/chinstrap_v9i/weights/best.pt",
-    "runs/train/apd_strap_finetuned/weights/best.pt",
-    "runs/train/apd_detection_combined3/weights/best.pt"
+    "runs/train/apd_detection_combined3/weights/best.pt",
+    "runs/train/chinstrap_combined/weights/best.pt"
   ],
-  "active_model_path": "runs/train/chinstrap_v9i/weights/best.pt",
+  "active_model_path": "runs/train/apd_detection_combined3/weights/best.pt",
   "ensemble_enabled": true
 }

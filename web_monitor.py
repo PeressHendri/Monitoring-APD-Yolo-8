@@ -50,14 +50,20 @@ class WebAPDMonitor:
         self.ensemble_enabled = bool(self.settings.get('ensemble_enabled', False))
         # Muat model aktif
         self.model = YOLO(self.model_path)
+        print(f"✅ Model aktif dimuat: {self.model_path}")
+        print(f"🔍 Class names model aktif: {self.model.names}")
+        
         # Muat semua model jika ensemble diaktifkan
         self.ensemble_models = []
         if self.ensemble_enabled and self.available_models:
             try:
                 self.ensemble_models = [YOLO(p) for p in self.available_models]
+                print(f"✅ Ensemble models dimuat: {len(self.ensemble_models)} model")
+                for i, model in enumerate(self.ensemble_models):
+                    print(f"🔍 Model {i+1} classes: {model.names}")
             except Exception as e:
                 print(f"⚠️ Gagal memuat ensemble models: {e}")
-        self.conf_threshold = float(self.settings.get('conf_threshold', 0.1))  # Turunkan ke 0.1
+        self.conf_threshold = float(self.settings.get('conf_threshold', 0.01))  # Turunkan ke 0.01 untuk test
         self.alarm_enabled = bool(self.settings.get('alarm_enabled', True))
         self.camera_source = self.settings.get('camera_source', 0)
         self.camera = None
@@ -104,11 +110,24 @@ class WebAPDMonitor:
         # Warm-up model untuk stabilitas awal
         try:
             dummy = np.zeros((480, 640, 3), dtype=np.uint8)
-            _ = self.model(dummy, conf=self.conf_threshold, verbose=False, device=self.device)
+            results = self.model(dummy, conf=self.conf_threshold, verbose=False, device=self.device)
+            print(f"✅ Model warm-up selesai - got {len(results)} results")
+            
+            # Test deteksi dengan confidence sangat rendah
+            test_results = self.model(dummy, conf=0.001, verbose=False, device=self.device)
+            print(f"🔍 Test deteksi dengan conf=0.001: {len(test_results)} results")
+            for r in test_results:
+                if r.boxes is not None:
+                    for box in r.boxes:
+                        cls = int(box.cls[0])
+                        conf = float(box.conf[0])
+                        class_name = self.model.names[cls]
+                        print(f"🔍 Test detected: {class_name} (conf: {conf:.3f})")
+            
             # Warm-up ensemble models jika aktif
-            for m in self.ensemble_models:
-                _ = m(dummy, conf=self.conf_threshold, verbose=False, device=self.device)
-            print("✅ Model warm-up selesai")
+            for i, m in enumerate(self.ensemble_models):
+                results = m(dummy, conf=self.conf_threshold, verbose=False, device=self.device)
+                print(f"✅ Ensemble model {i+1} warm-up selesai - got {len(results)} results")
         except Exception as e:
             print(f"⚠️ Warm-up gagal: {e}")
         
@@ -367,7 +386,10 @@ class WebAPDMonitor:
     def process_frame(self, frame):
         """Proses frame untuk deteksi dengan tracking wajah"""
         if not self.is_running:
+            print("⚠️ DEBUG: process_frame skipped - is_running = False")
             return frame, []
+        
+        print(f"🔍 DEBUG: process_frame running - is_running = {self.is_running}")
         
         # Nonaktifkan deteksi wajah agar tidak bergantung pada wajah
         faces = []
@@ -377,6 +399,8 @@ class WebAPDMonitor:
         results = self._infer_results(frame)
         t1 = time.time()
         self.inference_ms = (t1 - t0) * 1000.0
+        
+        print(f"🔍 DEBUG: Inference completed in {self.inference_ms:.1f}ms, got {len(results)} results")
         # Hitung FPS dari waktu antar frame
         dt = t1 - self.last_frame_time
         if dt > 0:
@@ -388,6 +412,14 @@ class WebAPDMonitor:
             print(f"🔍 Available classes: {self.model.names}")
             print(f"🔍 Current confidence threshold: {self.conf_threshold}")
             print(f"🔍 Model class mapping: {dict(self.model.names)}")
+            print(f"🔍 Ensemble enabled: {self.ensemble_enabled}")
+            print(f"🔍 Number of ensemble models: {len(self.ensemble_models)}")
+            
+            # Print class names dari semua ensemble models
+            if self.ensemble_enabled and self.ensemble_models:
+                for i, model in enumerate(self.ensemble_models):
+                    if hasattr(model, 'names'):
+                        print(f"🔍 Ensemble model {i+1} classes: {dict(model.names)}")
         
         detections = []
         helmet_count = 0
@@ -425,30 +457,48 @@ class WebAPDMonitor:
                     # Normalize class name untuk case-insensitive matching
                     class_name_lower = class_name.lower()
                     
-                    # Hitung deteksi untuk statistik (helmet/vest/strap)
-                    if class_name_lower in ['helmet', 'helm']:
-                        helmet_count += 1
-                        print(f"🔍 DEBUG: Helmet detected with confidence {conf:.2f}")
-                    elif class_name_lower in ['no_helmet', 'no_helm', 'nohelmet', 'nohelm']:
-                        no_helmet_count += 1
-                        print(f"🔍 DEBUG: No_Helmet detected with confidence {conf:.2f}")
-                    elif class_name_lower in ['vest', 'safety_vest', 'safetyvest']:
-                        vest_count += 1
-                        print(f"🔍 DEBUG: Vest detected with confidence {conf:.2f}")
-                    elif class_name_lower in ['no_vest', 'no_vest', 'novest', 'no_safety_vest']:
-                        no_vest_count += 1
-                        print(f"🔍 DEBUG: No_Vest detected with confidence {conf:.2f}")
-                    elif class_name_lower in ['chinstrap_fastened', 'strap_fastened', 'chinstrap_on', 'strap_on', 'chinstrap_ok', 'strap_ok', 'strap_attached', 'strap_closed', 'strap_worn']:
-                        strap_ok_count += 1
-                        print(f"🔍 DEBUG: Chinstrap FASTENED detected with confidence {conf:.2f}")
-                    elif class_name_lower in ['chinstrap_unfastened', 'strap_unfastened', 'strap_not_fastened', 'no_chinstrap', 'chinstrap_off', 'strap_off', 'strap_open', 'no_strap', 'unbuckled_strap']:
-                        strap_not_ok_count += 1
-                        print(f"🔍 DEBUG: Chinstrap UNFASTENED detected with confidence {conf:.2f}")
-					# Debug: Tampilkan semua deteksi
+                    # Debug: Tampilkan semua deteksi
                     print(f"🔍 DEBUG: Detected '{class_name}' (normalized: '{class_name_lower}') with confidence {conf:.2f} at position {detection_center}")
                     
-                    # Tracking pelanggaran per person (maksimal 2: No Helmet dan/atau No Vest)
-                    if class_name_lower in ['no_helmet', 'no_helm', 'nohelmet', 'nohelm', 'no_vest', 'no_vest', 'novest', 'no_safety_vest', 'chinstrap_unfastened', 'strap_unfastened', 'strap_not_fastened', 'no_chinstrap', 'chinstrap_off', 'strap_off', 'strap_open', 'no_strap', 'unbuckled_strap']:
+                    # Hitung deteksi untuk statistik (helmet/vest/chinstrap)
+                    # Cek dengan class names yang sebenarnya dari kedua model
+                    
+                    # APD Detection (dari apd_detection_combined3)
+                    is_helmet = class_name_lower in ['helmet']
+                    is_no_helmet = class_name_lower in ['no_helmet']
+                    is_vest = class_name_lower in ['vest']
+                    is_no_vest = class_name_lower in ['no_vest']
+                    
+                    # Chinstrap Detection (dari chinstrap_combined)
+                    # AMAN: tali terpasang dengan benar
+                    is_strap_ok = class_name_lower in ['good']
+                    
+                    # PELANGGARAN: tali tidak terpasang dengan benar
+                    is_strap_not_ok = class_name_lower in ['bad-loose', 'bad-buckle']
+                    
+                    if is_helmet:
+                        helmet_count += 1
+                        print(f"🔍 DEBUG: Helmet detected with confidence {conf:.2f}")
+                    elif is_no_helmet:
+                        no_helmet_count += 1
+                        print(f"🔍 DEBUG: No_Helmet detected with confidence {conf:.2f}")
+                    elif is_vest:
+                        vest_count += 1
+                        print(f"🔍 DEBUG: Vest detected with confidence {conf:.2f}")
+                    elif is_no_vest:
+                        no_vest_count += 1
+                        print(f"🔍 DEBUG: No_Vest detected with confidence {conf:.2f}")
+                    elif is_strap_ok:
+                        strap_ok_count += 1
+                        print(f"🔍 DEBUG: Chinstrap FASTENED detected with confidence {conf:.2f}")
+                    elif is_strap_not_ok:
+                        strap_not_ok_count += 1
+                        print(f"🔍 DEBUG: Chinstrap UNFASTENED detected with confidence {conf:.2f}")
+                    
+                    # Tracking pelanggaran per person (maksimal 3: No Helmet, No Vest, No Chinstrap)
+                    is_violation = is_no_helmet or is_no_vest or is_strap_not_ok
+                    
+                    if is_violation:
                         # Gunakan kunci berbasis lokasi untuk tracking person
                         cell_x, cell_y = detection_center[0]//30, detection_center[1]//30
                         person_key = f"PERSON:{cell_x}:{cell_y}"
@@ -467,22 +517,23 @@ class WebAPDMonitor:
                         person_data['last_ts'] = now_ts
                         person_data['center'] = detection_center
                         
-                        # Tambahkan pelanggaran jika belum ada (maksimal 2 jenis)
-                        if class_name_lower in ['no_helmet', 'no_helm', 'nohelmet', 'nohelm'] and 'No_Helmet' not in person_data['violations']:
-                            if len(person_data['violations']) < 2:  # Maksimal 2 pelanggaran per person
+                        # Tambahkan pelanggaran jika belum ada (maksimal 3 jenis)
+                        if is_no_helmet and 'No_Helmet' not in person_data['violations']:
+                            if len(person_data['violations']) < 3:  # Maksimal 3 pelanggaran per person
                                 person_data['violations'].add('No_Helmet')
                                 new_violation_events.setdefault(person_key, set()).add('Tidak Pakai Helm')
                                 print(f"🚨 VIOLATION: {person_key} - Tidak Pakai Helm (confidence: {conf:.2f})")
-                        elif class_name_lower in ['no_vest', 'no_vest', 'novest', 'no_safety_vest'] and 'No_Vest' not in person_data['violations']:
-                            if len(person_data['violations']) < 2:  # Maksimal 2 pelanggaran per person
+                        elif is_no_vest and 'No_Vest' not in person_data['violations']:
+                            if len(person_data['violations']) < 3:  # Maksimal 3 pelanggaran per person
                                 person_data['violations'].add('No_Vest')
                                 new_violation_events.setdefault(person_key, set()).add('Tidak Pakai Rompi')
                                 print(f"🚨 VIOLATION: {person_key} - Tidak Pakai Rompi (confidence: {conf:.2f})")
-                        elif class_name_lower in ['chinstrap_unfastened', 'strap_unfastened', 'strap_not_fastened', 'no_chinstrap', 'chinstrap_off', 'strap_off', 'strap_open', 'no_strap', 'unbuckled_strap'] and 'No_Chinstrap' not in person_data['violations']:
-                            if len(person_data['violations']) < 2:  # Maksimal 2 pelanggaran per person
+                        elif is_strap_not_ok and 'No_Chinstrap' not in person_data['violations']:
+                            if len(person_data['violations']) < 3:  # Maksimal 3 pelanggaran per person
                                 person_data['violations'].add('No_Chinstrap')
-                                new_violation_events.setdefault(person_key, set()).add('Tali Helm Tidak Terpasang')
-                                print(f"🚨 VIOLATION: {person_key} - Tali Helm Tidak Terpasang (confidence: {conf:.2f})")
+                                violation_type = 'Tali Helm Longgar' if class_name_lower == 'bad-loose' else 'Buckle Helm Tidak Terpasang'
+                                new_violation_events.setdefault(person_key, set()).add(violation_type)
+                                print(f"🚨 VIOLATION: {person_key} - {violation_type} (confidence: {conf:.2f})")
         
         # Terapkan NMS sederhana jika menggunakan ensemble untuk mengurangi duplikasi
         if self.ensemble_enabled and len(detections) > 1:
@@ -500,11 +551,14 @@ class WebAPDMonitor:
         self.current_strap_not_ok_count = strap_not_ok_count
         
         # Debug: Print total detections
-        if self.debug:
-            print(f"🔍 Total detections in frame: {len(detections)}")
-            print(f"🔍 Helmet: {helmet_count}, No Helmet: {no_helmet_count}, Vest: {vest_count}, No Vest: {no_vest_count}")
-            if new_violation_events:
-                print(f"🚨 NEW VIOLATIONS: {new_violation_events}")
+        print(f"🔍 Total detections in frame: {len(detections)}")
+        print(f"🔍 APD - Helmet: {helmet_count}, No Helmet: {no_helmet_count}, Vest: {vest_count}, No Vest: {no_vest_count}")
+        print(f"🔍 CHINSTRAP - OK: {strap_ok_count}, NOT OK: {strap_not_ok_count}")
+        print(f"🔍 Total violations detected: {len(new_violation_events)}")
+        if new_violation_events:
+            print(f"🚨 NEW VIOLATIONS: {new_violation_events}")
+        else:
+            print("✅ No new violations detected")
         
         # Jika ada pelanggaran baru pada frame ini, bunyikan alarm sekali saja
         if new_violation_events:
@@ -554,38 +608,51 @@ class WebAPDMonitor:
         for k in keys_to_remove:
             del self.recent_violations[k]
         
-        # Gambar deteksi APD
+        # Gambar deteksi APD - HANYA untuk pelanggaran (violations)
         for i, detection in enumerate(detections):
             x1, y1, x2, y2 = detection['bbox']
             conf = detection['confidence']
             class_name = detection['class']
             
-            # Warna berdasarkan class name yang dinormalisasi
+            # Normalize class name untuk pengecekan
             class_name_lower = class_name.lower()
-            if class_name_lower in ['helmet', 'helm']:
-                color = (0, 255, 0)  # Hijau
-            elif class_name_lower in ['vest', 'safety_vest', 'safetyvest']:
-                color = (0, 255, 255)  # Kuning
-            elif class_name_lower in ['no_helmet', 'no_helm', 'nohelmet', 'nohelm']:
-                color = (0, 0, 255)  # Merah
-            elif class_name_lower in ['no_vest', 'no_vest', 'novest', 'no_safety_vest']:
-                color = (255, 0, 255)  # Magenta
-            elif class_name_lower in ['chinstrap_fastened', 'strap_fastened', 'chinstrap_on', 'strap_on', 'chinstrap_ok', 'strap_ok', 'strap_attached', 'strap_closed', 'strap_worn']:
-                color = (255, 165, 0)  # Oranye untuk strap terpasang
-            elif class_name_lower in ['chinstrap_unfastened', 'strap_unfastened', 'strap_not_fastened', 'no_chinstrap', 'chinstrap_off', 'strap_off', 'strap_open', 'no_strap', 'unbuckled_strap']:
-                color = (255, 0, 0)  # Merah terang untuk strap tidak terpasang
-            else:
-                color = (128, 128, 128)  # Abu-abu untuk class yang tidak dikenal
             
-            # Gambar bounding box
-            cv2.rectangle(frame, (x1, y1), (x2, y2), color, 3)
+            # Cek apakah ini pelanggaran dengan class names yang sebenarnya dari kedua model
             
-            # Gambar label dengan background
-            label = f"{class_name} {conf:.2f}"
-            label_size = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.7, 2)[0]
-            cv2.rectangle(frame, (x1, y1-30), (x1 + label_size[0], y1), color, -1)
-            cv2.putText(frame, label, (x1, y1-10), 
-                       cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
+            # APD Violations (dari apd_detection_combined3)
+            is_no_helmet = class_name_lower in ['no_helmet']
+            is_no_vest = class_name_lower in ['no_vest']
+            
+            # Chinstrap Violations (dari chinstrap_combined)
+            is_strap_not_ok = class_name_lower in ['bad-loose', 'bad-buckle']
+            
+            is_violation = is_no_helmet or is_no_vest or is_strap_not_ok
+            
+            if is_violation:
+                # Semua pelanggaran gunakan warna MERAH
+                color = (0, 0, 255)
+                
+                # Gambar bounding box untuk pelanggaran
+                cv2.rectangle(frame, (x1, y1), (x2, y2), color, 3)
+                
+                # Gambar label dengan background untuk pelanggaran (gunakan label lokal)
+                display_name = class_name
+                if class_name_lower == 'no_helmet':
+                    display_name = 'Tidak Pakai Helm'
+                elif class_name_lower == 'no_vest':
+                    display_name = 'Tidak Pakai Rompi'
+                elif class_name_lower == 'bad-loose':
+                    display_name = 'Tali Helm Longgar'
+                elif class_name_lower == 'bad-buckle':
+                    display_name = 'Buckle Helm Tidak Terpasang'
+                label = f"{display_name} {conf:.2f}"
+                label_size = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.7, 2)[0]
+                cv2.rectangle(frame, (x1, y1-30), (x1 + label_size[0], y1), color, -1)
+                cv2.putText(frame, label, (x1, y1-10), 
+                           cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
+            
+            # Deteksi yang compliant (helmet, vest, chinstrap_fastened) TIDAK digambar frame
+            # Ini akan membuat deteksi yang aman tidak terlihat frame-nya
         
         return frame, detections
     
@@ -641,8 +708,9 @@ class WebAPDMonitor:
         if self.camera is None or not self.is_running:
             # Buat frame hitam jika tidak ada kamera
             frame = np.zeros((480, 640, 3), dtype=np.uint8)
-            cv2.putText(frame, "Kamera tidak tersedia", (50, 240), 
-                       cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 255, 255), 2)
+            status_text = f"Camera: {self.camera is not None}, Running: {self.is_running}"
+            cv2.putText(frame, status_text, (50, 240), 
+                       cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
             return frame
         
         try:
@@ -650,7 +718,7 @@ class WebAPDMonitor:
             if not ret or frame is None:
                 # Buat frame error
                 frame = np.zeros((480, 640, 3), dtype=np.uint8)
-                cv2.putText(frame, "Kesalahan membaca frame", (50, 240), 
+                cv2.putText(frame, "Error membaca frame", (50, 240), 
                            cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 0, 255), 2)
                 return frame
             
@@ -662,7 +730,7 @@ class WebAPDMonitor:
             print(f"⚠️ Error in get_frame: {e}")
             # Buat frame error
             frame = np.zeros((480, 640, 3), dtype=np.uint8)
-            cv2.putText(frame, f"Kesalahan Kamera: {str(e)[:30]}", (10, 240), 
+            cv2.putText(frame, f"Camera Error: {str(e)[:30]}", (10, 240), 
                        cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
             return frame
     
@@ -677,7 +745,7 @@ class WebAPDMonitor:
                 if not ret:
                     # Buat frame error jika encode gagal
                     error_frame = np.zeros((480, 640, 3), dtype=np.uint8)
-                    cv2.putText(error_frame, "Kesalahan Encode", (50, 240), 
+                    cv2.putText(error_frame, "Encode Error", (50, 240), 
                                cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 0, 255), 2)
                     ret, buffer = cv2.imencode('.jpg', error_frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
                     if not ret:
@@ -693,7 +761,7 @@ class WebAPDMonitor:
                 print(f"⚠️ Error in generate_frames: {e}")
                 # Buat frame error
                 error_frame = np.zeros((480, 640, 3), dtype=np.uint8)
-                cv2.putText(error_frame, f"Kesalahan Stream: {str(e)[:50]}", (10, 240), 
+                cv2.putText(error_frame, f"Stream Error: {str(e)[:50]}", (10, 240), 
                            cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
                 try:
                     ret, buffer = cv2.imencode('.jpg', error_frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
@@ -767,6 +835,7 @@ def api_status():
     
     return jsonify({
         'is_running': monitor.is_running,
+        'camera_ok': bool(monitor.camera is not None),
         'ensemble_enabled': getattr(monitor, 'ensemble_enabled', False),
         'active_model_path': getattr(monitor, 'model_path', ''),
         'helmet_count': monitor.current_helmet_count,
@@ -837,6 +906,8 @@ def api_toggle_ensemble():
 def api_start():
     """Mulai monitoring"""
     if monitor.start_camera(monitor.camera_source):
+        monitor.is_running = True  # Pastikan is_running = True
+        print("✅ Monitoring dimulai - is_running = True")
         return jsonify({'status': 'success', 'message': 'Monitoring dimulai'})
     else:
         return jsonify({'status': 'error', 'message': 'Gagal memulai monitoring', 'attempts': monitor.last_camera_attempts, 'error': monitor.last_camera_error})
