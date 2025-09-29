@@ -23,7 +23,7 @@ class WebAPDMonitor:
             'host': '0.0.0.0',
             'port': 5000,
             'model_path': model_path,
-            'device': 'cpu'
+            'device': 'cuda'
         }
         self.load_settings()
         # Multi-model settings
