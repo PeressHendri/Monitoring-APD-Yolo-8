@@ -1,19 +1,10 @@
-#!/usr/bin/env python3
-"""
-Base Monitor Class - APD Monitoring System
-==========================================
-
-Base class untuk semua monitor dalam sistem APD monitoring.
-
-Author: AI Assistant
-Date: 2024
-"""
-
 import cv2
 import numpy as np
 import time
 import json
 import os
+import threading
+import platform
 from abc import ABC, abstractmethod
 from typing import Dict, List, Tuple, Optional, Any
 
@@ -51,9 +42,119 @@ class BaseMonitor(ABC):
         
         # Filter objek
         self.filter_other_objects = self.settings.get('filter_other_objects', True)
-        self.allowed_classes = ['Helmet', 'No_Helmet', 'Vest', 'No_Vest', 'good', 'bad-loose', 'bad-buckle']
+        # Allowed classes for APD detection (normalized to lowercase) with common variants
+        self.allowed_classes = [
+            'Helmet', 'helmet',
+            'No_Helmet', 'No Helmet', 'no_helmet', 'no helmet', 'no-helmet', 'no_helm',
+            'Vest', 'vest',
+            'No_Vest', 'No Vest', 'no_vest', 'no vest', 'no-vest',
+            'good', 'bad-loose', 'bad_loose', 'bad-buckle', 'bad_buckle'
+        ]
+        self.allowed_classes_lower = {c.lower() for c in self.allowed_classes}
         self.helmet_conf_threshold = self.settings.get('helmet_conf_threshold', 0.15)
         self.vest_conf_threshold = self.settings.get('vest_conf_threshold', 0.15)
+        
+        # Alarm/violation state
+        self.last_violation_ts = 0.0
+        self.last_global_alarm_ts = 0.0
+        self.alarm_enabled = bool(self.settings.get('alarm_enabled', True))
+        self.alarm_cooldown = float(self.settings.get('alarm_cooldown', 3.0))
+        self._alarm_init_done = False
+        self._alarm_lock = threading.Lock()
+        self._alarm_sound = None
+        self._alarm_channel = None
+
+    def save_settings(self) -> None:
+        """Simpan settings ke file konfigurasi dengan aman."""
+        try:
+            with open(self.config_path, 'w') as f:
+                json.dump(self.settings, f, indent=2)
+        except Exception as e:
+            print(f"⚠️ Gagal menyimpan settings: {e}")
+
+    def _ensure_alarm_init(self) -> None:
+        if self._alarm_init_done:
+            return
+        try:
+            import pygame
+            # Inisialisasi mixer yang lebih kompatibel di Windows
+            try:
+                pygame.mixer.init(frequency=44100, size=-16, channels=2)
+            except Exception:
+                pygame.mixer.init()
+            self._alarm_init_done = True
+            # Preload sound agar tidak menggunakan mixer.music (lebih andal di Windows)
+            alarm_path = os.path.abspath(os.path.join('static', 'alarm.wav'))
+            if os.path.exists(alarm_path):
+                try:
+                    self._alarm_sound = pygame.mixer.Sound(alarm_path)
+                    try:
+                        self._alarm_sound.set_volume(1.0)
+                    except Exception:
+                        pass
+                except Exception as e:
+                    print(f"⚠️ Gagal memuat alarm.wav ke Sound: {e}")
+        except Exception as e:
+            print(f"⚠️ Gagal inisialisasi audio (pygame): {e}")
+
+    def play_alarm_3_seconds(self) -> None:
+        """Putar alarm.wav selama ~3 detik non-blocking di server side."""
+        try:
+            self._ensure_alarm_init()
+            alarm_path = os.path.abspath(os.path.join('static', 'alarm.wav'))
+            if not os.path.exists(alarm_path):
+                print(f"⚠️ File alarm tidak ditemukan: {alarm_path}")
+                return
+            # Coba gunakan pygame.mixer.Sound lebih stabil daripada mixer.music
+            played = False
+            try:
+                import pygame
+                if self._alarm_sound is None:
+                    self._alarm_sound = pygame.mixer.Sound(alarm_path)
+                with self._alarm_lock:
+                    # Jangan tumpuk alarm jika masih berbunyi
+                    if self._alarm_channel and self._alarm_channel.get_busy():
+                        return
+                    self._alarm_channel = self._alarm_sound.play()
+                played = True
+                # Stop otomatis setelah 3 detik
+                def _stop():
+                    try:
+                        with self._alarm_lock:
+                            if self._alarm_channel:
+                                self._alarm_channel.stop()
+                    except Exception:
+                        pass
+                t = threading.Timer(3.0, _stop)
+                t.daemon = True
+                t.start()
+            except Exception as e:
+                print(f"⚠️ pygame Sound play gagal: {e}")
+
+            if not played and os.name == 'nt':
+                # Fallback Windows built-in async sound
+                try:
+                    import winsound
+                    # Hentikan yang sebelumnya jika ada
+                    try:
+                        winsound.PlaySound(None, winsound.SND_PURGE)
+                    except Exception:
+                        pass
+                    winsound.PlaySound(alarm_path, winsound.SND_FILENAME | winsound.SND_ASYNC)
+                    # Stop setelah 3 detik dengan mengirim None
+                    def _stop_ws():
+                        try:
+                            winsound.PlaySound(None, winsound.SND_PURGE)
+                        except Exception:
+                            pass
+                    t = threading.Timer(3.0, _stop_ws)
+                    t.daemon = True
+                    t.start()
+                    played = True
+                except Exception as e:
+                    print(f"⚠️ winsound fallback gagal: {e}")
+        except Exception as e:
+            print(f"⚠️ Gagal memutar alarm: {e}")
     
     def _load_settings(self) -> Dict[str, Any]:
         """Load settings dari file konfigurasi"""
@@ -200,8 +301,10 @@ class BaseMonitor(ABC):
         if not self.filter_other_objects:
             return True, confidence
         
-        # Hanya izinkan class yang relevan dengan APD
-        if class_name not in self.allowed_classes:
+        # Hanya izinkan class yang relevan dengan APD (case-insensitive, keyword fallback)
+        class_name_l = class_name.lower()
+        keywords_ok = any(k in class_name_l for k in ['helmet', 'vest', 'good', 'bad', 'buckle', 'loose'])
+        if class_name_l not in self.allowed_classes_lower and not keywords_ok:
             print(f"🚫 FILTERED: {class_name} (not in allowed classes)")
             return False, confidence
         

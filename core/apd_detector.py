@@ -223,7 +223,11 @@ class APDDetector(BaseMonitor):
             is_vest = 'vest' in class_name_lower and 'no' not in class_name_lower
             is_no_vest = class_name_lower in ['no_vest', 'no vest', 'no-vest'] or 'no_vest' in class_name_lower or 'no vest' in class_name_lower
             is_strap_ok = class_name_lower in ['good']
-            is_strap_not_ok = class_name_lower in ['bad-loose', 'bad-buckle']
+            # Support common variants for chinstrap not OK
+            is_strap_not_ok = (
+                class_name_lower in ['bad-loose', 'bad_buckle', 'bad-buckle', 'bad loose', 'strap_not_ok', 'strap-not-ok']
+                or 'bad' in class_name_lower and ('loose' in class_name_lower or 'buckle' in class_name_lower)
+            )
             
             # Count all detections
             if is_helmet:
@@ -290,6 +294,35 @@ class APDDetector(BaseMonitor):
         self.current_no_vest_count = no_vest_count
         self.current_strap_ok_count = strap_ok_count
         self.current_strap_not_ok_count = strap_not_ok_count
+        # Mark violation timestamp if any violation present
+        try:
+            if (no_helmet_count > 0) or (no_vest_count > 0) or (strap_not_ok_count > 0):
+                from time import time as _now
+                self.last_violation_ts = _now()
+                # Server-side alarm trigger (cooldown guarded)
+                # Bangkitkan alarm sekali saat ada pelanggaran baru, maksimum 1x per alarm_cooldown detik
+                new_violation_events = {
+                    'frame': set()
+                }
+                if no_helmet_count > 0:
+                    new_violation_events['frame'].add('No_Helmet')
+                if no_vest_count > 0:
+                    new_violation_events['frame'].add('No_Vest')
+                if strap_not_ok_count > 0:
+                    new_violation_events['frame'].add('Chinstrap_Not_OK')
+                if new_violation_events['frame']:
+                    combined_text = ", ".join(sorted(new_violation_events['frame']))
+                    print(f"🚨 ALARM TRIGGERED: {combined_text}")
+                    try:
+                        now_ts = _now()
+                        # Non-overlapping & cooldown guard
+                        if getattr(self, 'alarm_enabled', True) and (now_ts - getattr(self, 'last_global_alarm_ts', 0.0) >= max(1.0, float(getattr(self, 'alarm_cooldown', 3.0)))):
+                            self.play_alarm_3_seconds()
+                            self.last_global_alarm_ts = now_ts
+                    except Exception as _e:
+                        print(f"⚠️ Alarm playback fallback error: {_e}")
+        except Exception:
+            pass
         
         # Draw detections on frame
         processed_frame = self._draw_detections(frame, detections)

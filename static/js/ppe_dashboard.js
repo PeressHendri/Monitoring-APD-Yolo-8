@@ -9,8 +9,10 @@ class PPEDashboard {
         this.violationChart = null;
         this.alarmActive = false;
         this.lastViolationTime = null;
-        this.alarmLastPlayedTs = 0; // throttle alarm plays (ms)
-        this.alarmAudio = null;     // single audio instance
+        this.alarmLastPlayedTs = 0; 
+        this.alarmAudio = new Audio('/static/alarm.wav');
+        this.alarmAudio.preload = 'auto';
+        this.alarmAudio.volume = 1.0;
         
         this.initializeElements();
         this._notificationLastShownAt = 0;
@@ -64,7 +66,9 @@ class PPEDashboard {
         this.elements.stopBtn.addEventListener('click', () => this.stopDetection());
         this.elements.captureBtn.addEventListener('click', () => this.captureImage());
         this.elements.refreshBtn.addEventListener('click', () => this.refreshStats());
-        this.elements.refreshViolations.addEventListener('click', () => this.loadViolations());
+        if (this.elements.refreshViolations) {
+            this.elements.refreshViolations.addEventListener('click', () => this.loadViolations());
+        }
         
         // Test camera button
         const testCameraBtn = document.getElementById('test-camera');
@@ -85,10 +89,14 @@ class PPEDashboard {
         }
         
         // Export buttons
-        document.getElementById('export-violations').addEventListener('click', () => { try{this.unlockAudio();}catch(_){} this.exportViolations(); });
-        document.getElementById('generate-report').addEventListener('click', () => { try{this.unlockAudio();}catch(_){} this.generateReport(); });
-        document.getElementById('cleanup-data').addEventListener('click', () => { try{this.unlockAudio();}catch(_){} this.cleanupData(); });
-        document.getElementById('system-info').addEventListener('click', () => { try{this.unlockAudio();}catch(_){} this.showSystemInfo(); });
+        const btnExport = document.getElementById('export-violations');
+        if (btnExport) btnExport.addEventListener('click', () => { try{this.unlockAudio();}catch(_){} this.exportViolations(); });
+        const btnReport = document.getElementById('generate-report');
+        if (btnReport) btnReport.addEventListener('click', () => { try{this.unlockAudio();}catch(_){} this.generateReport(); });
+        const btnCleanup = document.getElementById('cleanup-data');
+        if (btnCleanup) btnCleanup.addEventListener('click', () => { try{this.unlockAudio();}catch(_){} this.cleanupData(); });
+        const btnSysInfo = document.getElementById('system-info');
+        if (btnSysInfo) btnSysInfo.addEventListener('click', () => { try{this.unlockAudio();}catch(_){} this.showSystemInfo(); });
 
         // Network merged events
         if (this.elements.refreshClientsBtn) {
@@ -247,6 +255,8 @@ class PPEDashboard {
     }
 
     async loadViolations() {
+        // Skip if container not present on this page
+        if (!this.elements.violationsList) return;
         try {
             const response = await fetch('/api/history');
             const data = await response.json();
@@ -264,8 +274,12 @@ class PPEDashboard {
         this.elements.totalViolations.textContent = data.total_violations || 0;
         this.elements.todayViolations.textContent = this.getTodayViolations(data);
         this.elements.activeSessions.textContent = data.is_running ? '1' : '0';
-        this.elements.fps.textContent = `${data.fps || 0} FPS`;
-        this.elements.violationsDetected.textContent = data.total_violations || 0;
+        if (this.elements.fps) {
+            this.elements.fps.textContent = `${data.fps || 0} FPS`;
+        }
+        if (this.elements.violationsDetected) {
+            this.elements.violationsDetected.textContent = data.total_violations || 0;
+        }
         
         // Update compliance rate if element exists
         const complianceRateEl = document.getElementById('complianceRate');
@@ -330,12 +344,14 @@ class PPEDashboard {
         // Update system status
         if (data.is_running) {
             this.elements.systemStatus.innerHTML = '<i class="fas fa-circle text-success me-1"></i>Sistem Online';
+            this.updateDetectionStatus('Aktif', 'success');
         } else {
             this.elements.systemStatus.innerHTML = '<i class="fas fa-circle text-danger me-1"></i>Sistem Offline';
+            this.updateDetectionStatus('Nonaktif', 'secondary');
         }
         
         // Check for violations and trigger alarm
-        if (data.no_helmet_count > 0 || data.no_vest_count > 0 || data.strap_not_ok_count > 0) {
+        if ((data.no_helmet_count|0) > 0 || (data.no_vest_count|0) > 0 || (data.strap_not_ok_count|0) > 0 || (data.total_violations_current|0) > 0) {
             this.triggerAlarm(data);
         } else {
             this.stopAlarm();
@@ -351,15 +367,22 @@ class PPEDashboard {
     triggerAlarm(data) {
         if (!this.alarmActive) {
             this.alarmActive = true;
-            // Sound only; no on-screen alerts/overlays
-            this.playAlarmSound();
         }
+        // While violation persists, attempt to play sound on a throttle
+        this.playAlarmSound();
     }
 
     stopAlarm() {
         if (this.alarmActive) {
             this.alarmActive = false;
-            this.elements.violationsDetected.classList.remove('alarm-active');
+            try { this.elements.violationsDetected && this.elements.violationsDetected.classList.remove('alarm-active'); } catch(_) {}
+            // Ensure any playing audio is stopped immediately
+            try {
+                if (this.alarmAudio) {
+                    this.alarmAudio.pause();
+                    this.alarmAudio.currentTime = 0;
+                }
+            } catch (_) {}
         }
     }
 
@@ -429,6 +452,7 @@ class PPEDashboard {
 
     displayViolations(violations) {
         const container = this.elements.violationsList;
+        if (!container) return;
         
         if (violations.length === 0) {
             container.innerHTML = `
@@ -639,6 +663,7 @@ class PPEDashboard {
                 if (this.elements.serverUptime) this.elements.serverUptime.textContent = data.uptime || '00:00:00';
                 if (this.elements.serverVersion) this.elements.serverVersion.textContent = data.version || '-';
                 if (this.elements.serverStatusBadge) this.elements.serverStatusBadge.innerHTML = data.is_running ? '<span class="badge bg-success">Online</span>' : '<span class="badge bg-danger">Offline</span>';
+                // Optionally show CPU/MEM if you add DOM nodes later
             }
 
             if (clientsRes) {

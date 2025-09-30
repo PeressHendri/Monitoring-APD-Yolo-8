@@ -33,6 +33,9 @@ class WebServer:
         static_folder = os.path.abspath('static')
         
         self.app = Flask(__name__, template_folder=template_folder, static_folder=static_folder)
+        # Simple client tracking
+        self._clients = set()
+        self._server_start_time = time.time()
         self._setup_routes()
     
     def _setup_routes(self):
@@ -57,6 +60,13 @@ class WebServer:
         @self.app.route('/video_feed')
         def video_feed():
             """Video feed endpoint"""
+            # Track client IP for connections list
+            try:
+                ip = request.remote_addr
+                if ip:
+                    self._clients.add(ip)
+            except Exception:
+                pass
             return Response(self._generate_frames(), 
                           mimetype='multipart/x-mixed-replace; boundary=frame')
         
@@ -69,37 +79,154 @@ class WebServer:
         @self.app.route('/api/status')
         def api_status():
             """API status endpoint"""
-            return jsonify(self.detector.get_status())
+            # Run a processing tick so counts stay fresh
+            try:
+                frame = self.detector.get_frame()
+                if frame is not None:
+                    _ , _ = self.detector.process_frame(frame)
+            except Exception:
+                pass
+            status = self.detector.get_status()
+            # Also include aggregated current violations for clients that only read /api/status
+            status['total_violations_current'] = (
+                status.get('no_helmet_count', 0) + status.get('no_vest_count', 0) + status.get('strap_not_ok_count', 0)
+            )
+            status['last_violation_ts'] = getattr(self.detector, 'last_violation_ts', 0)
+            return jsonify(status)
         
         @self.app.route('/api/violation_status')
         def api_violation_status():
             """API violation status endpoint"""
             return jsonify(self._get_violation_status())
 
+        @self.app.route('/api/start')
+        def api_start():
+            """Mulai deteksi - start camera dan set is_running"""
+            try:
+                # Jika kamera sudah jalan, tidak perlu restart
+                if not self.detector.is_running:
+                    started = self.detector.start_camera()
+                    if not started:
+                        return jsonify({'status': 'error', 'message': 'Gagal memulai kamera'}), 500
+                return jsonify({'status': 'success'})
+            except Exception as e:
+                return jsonify({'status': 'error', 'message': str(e)}), 500
+
+        @self.app.route('/api/stop')
+        def api_stop():
+            """Hentikan deteksi - stop camera dan set is_running False"""
+            try:
+                self.detector.stop_camera()
+                return jsonify({'status': 'success'})
+            except Exception as e:
+                return jsonify({'status': 'error', 'message': str(e)}), 500
+
+        @self.app.route('/api/set_conf', methods=['POST'])
+        def api_set_conf():
+            """Setel ambang kepercayaan deteksi"""
+            try:
+                data = request.get_json(silent=True) or {}
+                value = float(data.get('conf_threshold', 0.3))
+                value = max(0.01, min(1.0, value))
+                self.detector.conf_threshold = value
+                return jsonify({'status': 'success', 'conf_threshold': value})
+            except Exception as e:
+                return jsonify({'status': 'error', 'message': str(e)}), 400
+
+        @self.app.route('/api/set_alarm', methods=['POST'])
+        def api_set_alarm():
+            """Nyalakan/matikan alarm server-side (pygame) dari UI"""
+            try:
+                data = request.get_json(silent=True) or {}
+                enabled = bool(data.get('enabled', True))
+                self.detector.alarm_enabled = enabled
+                # Persist to settings
+                try:
+                    self.detector.settings['alarm_enabled'] = enabled
+                    self.detector.save_settings()
+                except Exception:
+                    pass
+                return jsonify({'status': 'success', 'alarm_enabled': enabled})
+            except Exception as e:
+                return jsonify({'status': 'error', 'message': str(e)}), 400
+
+        @self.app.route('/api/test_camera')
+        def api_test_camera():
+            """Uji ketersediaan kamera sederhana"""
+            try:
+                available = []
+                for i in range(6):
+                    cap = None
+                    try:
+                        cap = cv2.VideoCapture(i)
+                        if cap and cap.isOpened():
+                            # Ambil satu frame untuk memastikan
+                            ret, frame = cap.read()
+                            if ret and frame is not None and frame.size > 0:
+                                h, w = frame.shape[:2]
+                                available.append({'index': i, 'resolution': f"{w}x{h}"})
+                    except Exception:
+                        pass
+                    finally:
+                        if cap:
+                            cap.release()
+                return jsonify({'status': 'success', 'total_found': len(available), 'available_cameras': available})
+            except Exception as e:
+                return jsonify({'status': 'error', 'message': str(e)}), 500
+
+        @self.app.route('/api/history')
+        def api_history():
+            """Kembalikan riwayat pelanggaran singkat dari tracked persons (sederhana)"""
+            try:
+                history = []
+                current_time = time.time()
+                for person_id, person_data in self.detector.tracked_persons.items():
+                    for vt in list(person_data.get('violations', set())):
+                        history.append({
+                            'timestamp': person_data.get('last_seen', current_time),
+                            'person_id': person_id,
+                            'violation_type': vt,
+                            'confidence': 0.0
+                        })
+                # Urutkan terbaru dulu dan batasi
+                history.sort(key=lambda x: x['timestamp'], reverse=True)
+                history = history[:100]
+                return jsonify({'status': 'success', 'history': history})
+            except Exception as e:
+                return jsonify({'status': 'error', 'message': str(e)}), 500
+
         @self.app.route('/api/network/status')
         def api_network_status():
             """API network/server status for merged dashboard"""
-            # Basic synthesized info; replace with real system metrics if available
             try:
-                import socket
+                import socket, psutil
                 server_ip = socket.gethostbyname(socket.gethostname())
+                cpu = psutil.cpu_percent(interval=None)
+                mem = psutil.virtual_memory()._asdict()
             except Exception:
                 server_ip = '127.0.0.1'
+                cpu = None
+                mem = None
             return jsonify({
                 'server_ip': server_ip,
                 'server_name': 'APD Server',
                 'uptime': self._format_uptime(),
                 'version': '1.0.0',
-                'is_running': True
+                'is_running': True,
+                'cpu_percent': cpu,
+                'memory': mem,
+                'connected_clients': sorted(list(self._clients))
             })
 
         @self.app.route('/api/network/clients')
         def api_network_clients():
-            """API connected clients list (placeholder)"""
-            # If you track clients, return real list. For now, return empty list.
-            return jsonify({
-                'connected_clients': []
-            })
+            """API connected clients list (real)"""
+            try:
+                return jsonify({
+                    'connected_clients': sorted(list(self._clients))
+                })
+            except Exception:
+                return jsonify({'connected_clients': []})
     
     def _generate_frames(self) -> Generator[bytes, None, None]:
         """Generate frames untuk video feed"""
