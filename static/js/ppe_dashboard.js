@@ -632,8 +632,12 @@ class PPEDashboard {
         this.updateInterval = setInterval(() => {
             this.refreshStats();
             this.updateUptime();
+        }, 1500);
+        // Network info lebih jarang agar ringan
+        if (this._netInterval) clearInterval(this._netInterval);
+        this._netInterval = setInterval(() => {
             this.refreshNetworkInfo();
-        }, 1000);
+        }, 5000);
     }
 
     updateUptime() {

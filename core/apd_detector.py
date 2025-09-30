@@ -32,6 +32,9 @@ class APDDetector(BaseMonitor):
         self.nms_iou_threshold = float(self.settings.get('nms_iou_threshold', 0.45))
         self.nms_class_aware = bool(self.settings.get('nms_class_aware', False))
         self.nms_violation_bonus = float(self.settings.get('nms_violation_bonus', 0.05))
+        # Logging & timestamps
+        self.debug_logging = bool(self.settings.get('debug_logging', False))
+        self.last_update_ts = 0.0
     
     def _load_model(self):
         """Load YOLO model untuk deteksi APD (mendukung ensemble)."""
@@ -214,8 +217,9 @@ class APDDetector(BaseMonitor):
             improved_conf = det['confidence']
             detection_center = ((x1 + x2) // 2, (y1 + y2) // 2)
                 
-            # Debug: Tampilkan semua deteksi sesudah NMS
-            print(f"🔍 DET: '{class_name}' conf {improved_conf:.2f} at {detection_center}")
+            # Debug: Tampilkan semua deteksi sesudah NMS (opsional)
+            if self.debug_logging:
+                print(f"🔍 DET: '{class_name}' conf {improved_conf:.2f} at {detection_center}")
             
             # Hitung deteksi untuk statistik (normalize checks)
             is_helmet = 'helmet' in class_name_lower and 'no' not in class_name_lower
@@ -232,22 +236,28 @@ class APDDetector(BaseMonitor):
             # Count all detections
             if is_helmet:
                 helmet_count += 1
-                print(f"🔍 DEBUG: Helmet detected with confidence {improved_conf:.2f}")
+                if self.debug_logging:
+                    print(f"🔍 DEBUG: Helmet detected with confidence {improved_conf:.2f}")
             if is_no_helmet:
                 no_helmet_count += 1
-                print(f"🔍 DEBUG: Tidak Pakai Helm detected with confidence {improved_conf:.2f}")
+                if self.debug_logging:
+                    print(f"🔍 DEBUG: Tidak Pakai Helm detected with confidence {improved_conf:.2f}")
             if is_vest:
                 vest_count += 1
-                print(f"🔍 DEBUG: Vest detected with confidence {improved_conf:.2f}")
+                if self.debug_logging:
+                    print(f"🔍 DEBUG: Vest detected with confidence {improved_conf:.2f}")
             if is_no_vest:
                 no_vest_count += 1
-                print(f"🔍 DEBUG: Tidak Pakai Rompi detected with confidence {improved_conf:.2f}")
+                if self.debug_logging:
+                    print(f"🔍 DEBUG: Tidak Pakai Rompi detected with confidence {improved_conf:.2f}")
             if is_strap_ok:
                 strap_ok_count += 1
-                print(f"🔍 DEBUG: Chinstrap FASTENED detected with confidence {improved_conf:.2f}")
+                if self.debug_logging:
+                    print(f"🔍 DEBUG: Chinstrap FASTENED detected with confidence {improved_conf:.2f}")
             if is_strap_not_ok:
                 strap_not_ok_count += 1
-                print(f"🔍 DEBUG: Chinstrap UNFASTENED detected with confidence {improved_conf:.2f}")
+                if self.debug_logging:
+                    print(f"🔍 DEBUG: Chinstrap UNFASTENED detected with confidence {improved_conf:.2f}")
             
             # Tracking pelanggaran per person
             is_violation = is_no_helmet or is_no_vest or is_strap_not_ok
@@ -277,7 +287,8 @@ class APDDetector(BaseMonitor):
                     
                     if violation_types:
                         person_data['violations'].update(violation_types)
-                        print(f"🚨 VIOLATION: {person_id} - {', '.join(violation_types)} (confidence: {improved_conf:.2f})")
+                        if self.debug_logging:
+                            print(f"🚨 VIOLATION: {person_id} - {', '.join(violation_types)} (confidence: {improved_conf:.2f})")
             
             # Store detection info
             detections.append({
@@ -324,6 +335,13 @@ class APDDetector(BaseMonitor):
         except Exception:
             pass
         
+        # Update last update timestamp
+        try:
+            import time as _t
+            self.last_update_ts = _t.time()
+        except Exception:
+            pass
+
         # Draw detections on frame
         processed_frame = self._draw_detections(frame, detections)
         

@@ -81,9 +81,13 @@ class WebServer:
             """API status endpoint"""
             # Run a processing tick so counts stay fresh
             try:
-                frame = self.detector.get_frame()
-                if frame is not None:
-                    _ , _ = self.detector.process_frame(frame)
+                # Hanya proses jika belum ada update dalam 0.9s untuk menghindari double-load saat stream aktif
+                frame = None
+                import time as _t
+                if (_t.time() - getattr(self.detector, 'last_update_ts', 0.0)) > 0.9:
+                    frame = self.detector.get_frame()
+                    if frame is not None:
+                        _ , _ = self.detector.process_frame(frame)
             except Exception:
                 pass
             status = self.detector.get_status()
@@ -245,14 +249,14 @@ class WebServer:
                     # Process frame
                     frame, _ = self.detector.process_frame(frame)
                 
-                # Encode frame
-                ret, buffer = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 85])
+                # Encode frame (lebih ringan)
+                ret, buffer = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 75])
                 if ret:
                     frame_bytes = buffer.tobytes()
                     yield (b'--frame\r\n'
                            b'Content-Type: image/jpeg\r\n\r\n' + frame_bytes + b'\r\n')
                 
-                time.sleep(0.1)  # 10 FPS
+                time.sleep(0.125)  # ~8 FPS
                 
             except Exception as e:
                 print(f"⚠️ Error in video_feed: {e}")
@@ -360,14 +364,14 @@ class WebServer:
                     cv2.putText(display_frame, f"Waktu: {datetime.now().strftime('%H:%M:%S')}", 
                                (150, 300), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (200, 200, 200), 2)
                 
-                # Always encode and yield frame
-                ret, buffer = cv2.imencode('.jpg', display_frame, [cv2.IMWRITE_JPEG_QUALITY, 85])
+                # Always encode and yield frame (lebih ringan)
+                ret, buffer = cv2.imencode('.jpg', display_frame, [cv2.IMWRITE_JPEG_QUALITY, 75])
                 if ret:
                     frame_bytes = buffer.tobytes()
                     yield (b'--frame\r\n'
                            b'Content-Type: image/jpeg\r\n\r\n' + frame_bytes + b'\r\n')
                 
-                time.sleep(0.1)  # 10 FPS for violation feed
+                time.sleep(0.125)  # ~8 FPS for violation feed
                 
             except Exception as e:
                 print(f"⚠️ Error in violation_feed: {e}")
