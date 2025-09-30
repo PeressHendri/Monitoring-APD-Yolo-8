@@ -84,10 +84,5 @@ Backend toleran huruf besar/kecil dan beberapa varian nama umum (mis. `no-helmet
 
 Tip: Di banyak browser, audio baru bisa diputar setelah ada interaksi pengguna (klik/tap). Gunakan tombol “Tes Alarm” atau “Mulai Deteksi” sekali untuk unlock audio.
 
-## Troubleshooting
-- Alarm tidak bunyi: pastikan pernah klik tombol di dashboard (unlock audio) dan file `/static/alarm.wav` dapat diakses langsung.
-- Hitungan pelanggaran tetap 0: cek log terminal (baris `🔍 DET:`) untuk melihat nama kelas. Bila label berbeda, sesuaikan mapping/penyaringan.
-- Kamera tidak tampil: gunakan `/api/test_camera` dari tombol UI untuk melihat ketersediaan dan resolusi.
-
 ## Lisensi
 Proyek ini untuk keperluan internal/demonstrasi. Sesuaikan lisensi sesuai kebutuhan organisasi Anda.
