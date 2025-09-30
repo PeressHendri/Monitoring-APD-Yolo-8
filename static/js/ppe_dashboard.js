@@ -13,6 +13,8 @@ class PPEDashboard {
         this.alarmAudio = null;     // single audio instance
         
         this.initializeElements();
+        this._notificationLastShownAt = 0;
+        this._notificationKeyToLastTs = {};
         this.bindEvents();
         this.startStatusUpdates();
         this.initializeChart();
@@ -44,12 +46,21 @@ class PPEDashboard {
             violationsList: document.getElementById('violations-list'),
             refreshViolations: document.getElementById('refresh-violations'),
             violationChart: document.getElementById('violation-chart'),
-            systemStatus: document.getElementById('system-status')
+            systemStatus: document.getElementById('system-status'),
+            // Network merged elements
+            serverIp: document.getElementById('server-ip'),
+            serverName: document.getElementById('server-name'),
+            serverPort: document.getElementById('server-port'),
+            serverUptime: document.getElementById('server-uptime'),
+            serverVersion: document.getElementById('server-version'),
+            serverStatusBadge: document.getElementById('server-status'),
+            clientsList: document.getElementById('clients-list'),
+            refreshClientsBtn: document.getElementById('refresh-clients')
         };
     }
 
     bindEvents() {
-        this.elements.startBtn.addEventListener('click', () => this.startDetection());
+        this.elements.startBtn.addEventListener('click', () => { try{this.unlockAudio();}catch(_){} this.startDetection(); });
         this.elements.stopBtn.addEventListener('click', () => this.stopDetection());
         this.elements.captureBtn.addEventListener('click', () => this.captureImage());
         this.elements.refreshBtn.addEventListener('click', () => this.refreshStats());
@@ -58,7 +69,7 @@ class PPEDashboard {
         // Test camera button
         const testCameraBtn = document.getElementById('test-camera');
         if (testCameraBtn) {
-            testCameraBtn.addEventListener('click', () => this.testCamera());
+            testCameraBtn.addEventListener('click', () => { try{this.unlockAudio();}catch(_){} this.testCamera(); });
         }
         
         // Confidence slider
@@ -74,10 +85,15 @@ class PPEDashboard {
         }
         
         // Export buttons
-        document.getElementById('export-violations').addEventListener('click', () => this.exportViolations());
-        document.getElementById('generate-report').addEventListener('click', () => this.generateReport());
-        document.getElementById('cleanup-data').addEventListener('click', () => this.cleanupData());
-        document.getElementById('system-info').addEventListener('click', () => this.showSystemInfo());
+        document.getElementById('export-violations').addEventListener('click', () => { try{this.unlockAudio();}catch(_){} this.exportViolations(); });
+        document.getElementById('generate-report').addEventListener('click', () => { try{this.unlockAudio();}catch(_){} this.generateReport(); });
+        document.getElementById('cleanup-data').addEventListener('click', () => { try{this.unlockAudio();}catch(_){} this.cleanupData(); });
+        document.getElementById('system-info').addEventListener('click', () => { try{this.unlockAudio();}catch(_){} this.showSystemInfo(); });
+
+        // Network merged events
+        if (this.elements.refreshClientsBtn) {
+            this.elements.refreshClientsBtn.addEventListener('click', () => this.refreshClients());
+        }
     }
 
     async startDetection() {
@@ -92,14 +108,14 @@ class PPEDashboard {
                 this.updateButtonStates();
                 this.showVideoFeed();
                 this.startStatusUpdates();
-                this.showNotification('Detection started successfully!', 'success');
-                this.updateDetectionStatus('Active', 'success');
+            this.showNotification('Deteksi berhasil dimulai!', 'success');
+            this.updateDetectionStatus('Aktif', 'success');
             } else {
                 throw new Error(data.message || 'Failed to start detection');
             }
         } catch (error) {
-            this.showNotification('Failed to start detection: ' + error.message, 'danger');
-            this.updateDetectionStatus('Error', 'danger');
+            this.showNotification('Gagal memulai deteksi: ' + error.message, 'danger');
+            this.updateDetectionStatus('Kesalahan', 'danger');
         } finally {
             this.hideLoading(this.elements.startBtn);
         }
@@ -116,13 +132,13 @@ class PPEDashboard {
                 this.isDetecting = false;
                 this.updateButtonStates();
                 this.hideVideoFeed();
-                this.showNotification('Detection stopped successfully!', 'info');
-                this.updateDetectionStatus('Inactive', 'secondary');
+            this.showNotification('Deteksi berhasil dihentikan!', 'info');
+            this.updateDetectionStatus('Nonaktif', 'secondary');
             } else {
                 throw new Error(data.message || 'Failed to stop detection');
             }
         } catch (error) {
-            this.showNotification('Failed to stop detection: ' + error.message, 'danger');
+            this.showNotification('Gagal menghentikan deteksi: ' + error.message, 'danger');
         } finally {
             this.hideLoading(this.elements.stopBtn);
         }
@@ -130,7 +146,7 @@ class PPEDashboard {
 
     async captureImage() {
         if (!this.isDetecting) {
-            this.showNotification('Please start detection first!', 'warning');
+            this.showNotification('Silakan mulai deteksi terlebih dahulu!', 'warning');
             return;
         }
 
@@ -149,9 +165,9 @@ class PPEDashboard {
             const modal = new bootstrap.Modal(document.getElementById('imageModal'));
             modal.show();
             
-            this.showNotification('Image captured successfully!', 'success');
+            this.showNotification('Gambar berhasil ditangkap!', 'success');
         } catch (error) {
-            this.showNotification('Failed to capture image: ' + error.message, 'danger');
+            this.showNotification('Gagal menangkap gambar: ' + error.message, 'danger');
         }
     }
 
@@ -161,9 +177,9 @@ class PPEDashboard {
             const data = await response.json();
             
             this.updateStats(data);
-            this.showNotification('Stats refreshed!', 'success');
+            this.showNotification('Statistik diperbarui!', 'success');
         } catch (error) {
-            this.showNotification('Failed to refresh stats: ' + error.message, 'danger');
+            this.showNotification('Gagal memperbarui statistik: ' + error.message, 'danger');
         }
     }
 
@@ -177,12 +193,12 @@ class PPEDashboard {
             
             const data = await response.json();
             if (data.status === 'success') {
-                this.showNotification(`Confidence threshold set to ${value}`, 'success');
+                this.showNotification(`Ambang kepercayaan disetel ke ${value}`, 'success');
             } else {
-                this.showNotification('Failed to set confidence threshold', 'danger');
+                this.showNotification('Gagal menyetel ambang kepercayaan', 'danger');
             }
         } catch (error) {
-            this.showNotification('Failed to set confidence threshold: ' + error.message, 'danger');
+            this.showNotification('Gagal menyetel ambang kepercayaan: ' + error.message, 'danger');
         }
     }
 
@@ -194,21 +210,21 @@ class PPEDashboard {
             const data = await response.json();
             
             if (data.status === 'success') {
-                let message = `Found ${data.total_found} camera(s):\n`;
+                let message = `Ditemukan ${data.total_found} kamera:\n`;
                 data.available_cameras.forEach(cam => {
-                    message += `• Camera ${cam.index}: ${cam.resolution}\n`;
+                    message += `• Kamera ${cam.index}: ${cam.resolution}\n`;
                 });
                 
                 if (data.total_found === 0) {
-                    message = 'No cameras found! Please check:\n• Camera is connected\n• Camera is not used by other apps\n• Camera drivers are installed';
+                    message = 'Tidak ada kamera ditemukan! Mohon periksa:\n• Kamera tersambung\n• Kamera tidak dipakai aplikasi lain\n• Driver kamera terpasang';
                 }
                 
                 this.showNotification(message, data.total_found > 0 ? 'success' : 'warning');
             } else {
-                this.showNotification('Failed to test cameras', 'danger');
+                this.showNotification('Gagal menguji kamera', 'danger');
             }
         } catch (error) {
-            this.showNotification('Failed to test cameras: ' + error.message, 'danger');
+            this.showNotification('Gagal menguji kamera: ' + error.message, 'danger');
         } finally {
             this.hideLoading(document.getElementById('test-camera'));
         }
@@ -297,9 +313,9 @@ class PPEDashboard {
         
         // Update system status
         if (data.is_running) {
-            this.elements.systemStatus.innerHTML = '<i class="fas fa-circle text-success me-1"></i>System Online';
+            this.elements.systemStatus.innerHTML = '<i class="fas fa-circle text-success me-1"></i>Sistem Online';
         } else {
-            this.elements.systemStatus.innerHTML = '<i class="fas fa-circle text-danger me-1"></i>System Offline';
+            this.elements.systemStatus.innerHTML = '<i class="fas fa-circle text-danger me-1"></i>Sistem Offline';
         }
         
         // Check for violations and trigger alarm
@@ -313,7 +329,7 @@ class PPEDashboard {
     getTodayViolations(data) {
         const today = new Date().toISOString().split('T')[0];
         // This would need to be calculated from the actual violation data
-        return Math.floor(Math.random() * 10); // Placeholder
+            return Math.floor(Math.random() * 10); // Placeholder
     }
 
     triggerAlarm(data) {
@@ -344,8 +360,12 @@ class PPEDashboard {
             }
 
             // create/play
-            this.alarmAudio = new Audio('/alarm.wav');
-            this.alarmAudio.volume = 1.0;
+            if (!this.alarmAudio) {
+                this.alarmAudio = new Audio('/static/alarm.wav');
+                this.alarmAudio.preload = 'auto';
+                this.alarmAudio.volume = 1.0;
+            }
+            try { this.alarmAudio.currentTime = 0; } catch (_) {}
             this.alarmAudio.play().catch(e => console.log('Audio play failed:', e));
 
             // force stop after 3 seconds
@@ -429,10 +449,10 @@ class PPEDashboard {
         const diffHours = Math.floor(diffMins / 60);
         const diffDays = Math.floor(diffHours / 24);
         
-        if (diffMins < 1) return 'Just now';
-        if (diffMins < 60) return `${diffMins}m ago`;
-        if (diffHours < 24) return `${diffHours}h ago`;
-        return `${diffDays}d ago`;
+        if (diffMins < 1) return 'Baru saja';
+        if (diffMins < 60) return `${diffMins}m lalu`;
+        if (diffHours < 24) return `${diffHours}j lalu`;
+        return `${diffDays}h lalu`;
     }
 
     updateViolationChart(violations) {
@@ -552,6 +572,7 @@ class PPEDashboard {
         this.updateInterval = setInterval(() => {
             this.refreshStats();
             this.updateUptime();
+            this.refreshNetworkInfo();
         }, 1000);
     }
 
@@ -563,6 +584,55 @@ class PPEDashboard {
         
         this.elements.systemUptime.textContent = 
             `${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
+    }
+
+    async refreshNetworkInfo() {
+        try {
+            const statusFetch = this.elements.serverIp ? fetch('/api/network/status') : null;
+            const clientsFetch = this.elements.clientsList ? fetch('/api/network/clients') : null;
+            const [statusRes, clientsRes] = await Promise.all([
+                statusFetch,
+                clientsFetch
+            ]);
+
+            if (statusRes) {
+                const data = await statusRes.json();
+                if (this.elements.serverIp) this.elements.serverIp.textContent = data.server_ip || '-';
+                if (this.elements.serverName) this.elements.serverName.textContent = data.server_name || 'APD Server';
+                if (this.elements.serverPort) this.elements.serverPort.textContent = '5000';
+                if (this.elements.serverUptime) this.elements.serverUptime.textContent = data.uptime || '00:00:00';
+                if (this.elements.serverVersion) this.elements.serverVersion.textContent = data.version || '-';
+                if (this.elements.serverStatusBadge) this.elements.serverStatusBadge.innerHTML = data.is_running ? '<span class="badge bg-success">Online</span>' : '<span class="badge bg-danger">Offline</span>';
+            }
+
+            if (clientsRes) {
+                const data = await clientsRes.json();
+                if (this.elements.clientsList) {
+                    if (data.connected_clients && data.connected_clients.length > 0) {
+                        this.elements.clientsList.innerHTML = data.connected_clients.map(c => `
+                          <div class="client-card p-2">
+                            <div class="d-flex justify-content-between align-items-center">
+                              <span><i class=\"fas fa-desktop me-2\"></i>${c}</span>
+                              <span class="badge bg-success">Connected</span>
+                            </div>
+                          </div>
+                        `).join('');
+                    } else {
+                        this.elements.clientsList.innerHTML = `
+                          <div class="text-center text-muted py-4">
+                            <i class="fas fa-users fa-2x mb-2"></i>
+                            <p>Tidak ada klien yang terhubung</p>
+                          </div>
+                        `;
+                    }
+                }
+            }
+        } catch (_) {}
+    }
+
+    async refreshClients() {
+        await this.refreshNetworkInfo();
+        this.showNotification('Daftar klien diperbarui', 'success');
     }
 
     showLoading(element) {
@@ -578,6 +648,24 @@ class PPEDashboard {
     }
 
     showNotification(message, type = 'info') {
+        // Throttle notifications to avoid spamming the UI
+        try {
+            const now = Date.now();
+            const minIntervalMs = 2500; // global throttle between any notifications
+            if (now - (this._notificationLastShownAt || 0) < minIntervalMs) {
+                return;
+            }
+
+            // Per-message throttle (avoid repeating same text too often)
+            const key = `${type}|${typeof message === 'string' ? message : JSON.stringify(message)}`;
+            const lastTs = this._notificationKeyToLastTs[key] || 0;
+            const perMessageIntervalMs = 8000;
+            if (now - lastTs < perMessageIntervalMs) {
+                return;
+            }
+            this._notificationKeyToLastTs[key] = now;
+            this._notificationLastShownAt = now;
+        } catch (_) {}
         try { console.log(`[${type}]`, message); } catch (_) {}
         try {
             const container = document.getElementById('notifications');
@@ -589,6 +677,14 @@ class PPEDashboard {
             alert.style.margin = '0';
             alert.style.minWidth = '260px';
             alert.innerHTML = typeof message === 'string' ? message : String(message);
+
+            // Keep container tidy: remove older alerts if more than 2
+            try {
+                const existing = container.querySelectorAll('.alert');
+                if (existing.length >= 2) {
+                    existing[0].remove();
+                }
+            } catch (_) {}
 
             container.appendChild(alert);
 
@@ -640,23 +736,23 @@ class PPEDashboard {
     }
 
     async generateReport() {
-        this.showNotification('Report generation feature coming soon!', 'info');
+            this.showNotification('Fitur pembuatan laporan segera hadir!', 'info');
     }
 
     async cleanupData() {
-        if (confirm('Are you sure you want to cleanup old data? This action cannot be undone.')) {
-            this.showNotification('Data cleanup feature coming soon!', 'info');
+        if (confirm('Anda yakin ingin membersihkan data lama? Tindakan ini tidak dapat dibatalkan.')) {
+            this.showNotification('Fitur pembersihan data segera hadir!', 'info');
         }
     }
 
     showSystemInfo() {
         const info = `
-            <strong>System Information:</strong><br>
-            Session ID: ${this.sessionId}<br>
-            Uptime: ${this.elements.systemUptime.textContent}<br>
-            Frames Processed: ${this.frameCount}<br>
-            Violations Detected: ${this.violationCount}<br>
-            Detection Status: ${this.isDetecting ? 'Active' : 'Inactive'}
+            <strong>Informasi Sistem:</strong><br>
+            ID Sesi: ${this.sessionId}<br>
+            Waktu Menyala: ${this.elements.systemUptime.textContent}<br>
+            Frame Diproses: ${this.frameCount}<br>
+            Pelanggaran Terdeteksi: ${this.violationCount}<br>
+            Status Deteksi: ${this.isDetecting ? 'Aktif' : 'Nonaktif'}
         `;
         
         this.showNotification(info, 'info');

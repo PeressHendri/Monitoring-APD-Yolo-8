@@ -1,14 +1,3 @@
-#!/usr/bin/env python3
-"""
-Main Application - APD Monitoring System
-========================================
-
-Main application menggunakan hirarki OOP yang bersih.
-
-Author: AI Assistant
-Date: 2024
-"""
-
 import sys
 import os
 import warnings
@@ -42,7 +31,7 @@ def main():
         print("✅ System ready!")
         print("🌐 Web interface available at:")
         print("   - Main Dashboard: http://localhost:5000")
-        print("   - Network Dashboard: http://localhost:5000/network")
+        print("   - Dashboard Jaringan: (digabung) http://localhost:5000")
         print("   - Violation Dashboard: http://localhost:5000/violations")
         print("   - Video Feed: http://localhost:5000/video_feed")
         print("   - Violation Feed: http://localhost:5000/violation_feed")

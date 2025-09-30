@@ -45,8 +45,9 @@ class WebServer:
         
         @self.app.route('/network')
         def network_dashboard():
-            """Network dashboard"""
-            return render_template('network_dashboard.html')
+            """Network dashboard merged to main - redirect to index"""
+            from flask import redirect, url_for
+            return redirect(url_for('index'))
         
         @self.app.route('/violations')
         def violation_dashboard():
@@ -74,6 +75,31 @@ class WebServer:
         def api_violation_status():
             """API violation status endpoint"""
             return jsonify(self._get_violation_status())
+
+        @self.app.route('/api/network/status')
+        def api_network_status():
+            """API network/server status for merged dashboard"""
+            # Basic synthesized info; replace with real system metrics if available
+            try:
+                import socket
+                server_ip = socket.gethostbyname(socket.gethostname())
+            except Exception:
+                server_ip = '127.0.0.1'
+            return jsonify({
+                'server_ip': server_ip,
+                'server_name': 'APD Server',
+                'uptime': self._format_uptime(),
+                'version': '1.0.0',
+                'is_running': True
+            })
+
+        @self.app.route('/api/network/clients')
+        def api_network_clients():
+            """API connected clients list (placeholder)"""
+            # If you track clients, return real list. For now, return empty list.
+            return jsonify({
+                'connected_clients': []
+            })
     
     def _generate_frames(self) -> Generator[bytes, None, None]:
         """Generate frames untuk video feed"""
@@ -264,6 +290,19 @@ class WebServer:
                 })
         
         return recent_violations
+
+    def _format_uptime(self) -> str:
+        """Format simple uptime based on process start_time."""
+        try:
+            if not hasattr(self, '_server_start_time'):
+                self._server_start_time = time.time()
+            elapsed = int(time.time() - self._server_start_time)
+            h = elapsed // 3600
+            m = (elapsed % 3600) // 60
+            s = elapsed % 60
+            return f"{h:02d}:{m:02d}:{s:02d}"
+        except Exception:
+            return "00:00:00"
     
     def run(self, debug: bool = False):
         """Run web server"""

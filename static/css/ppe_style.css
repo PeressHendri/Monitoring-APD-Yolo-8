@@ -1,20 +1,21 @@
 :root {
-    --primary-color: #000000;
-    --secondary-color: #666666;
-    --success-color: #000000;
-    --warning-color: #333333;
-    --danger-color: #000000;
-    --info-color: #333333;
-    --dark-color: #000000;
+    /* Blue classic theme */
+    --primary-color: #0d6efd;   /* bootstrap blue */
+    --secondary-color: #0a58ca; /* darker blue for text accents */
+    --success-color: #198754;   /* bootstrap green */
+    --warning-color: #ffc107;   /* bootstrap yellow */
+    --danger-color: #dc3545;    /* bootstrap red */
+    --info-color: #6ea8fe;      /* light blue */
+    --dark-color: #0f172a;      /* slate-900 */
     --light-color: #ffffff;
-    --border-color: #cccccc;
-    --shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
-    --shadow-lg: 0 4px 8px rgba(0, 0, 0, 0.15);
+    --border-color: #cfe2ff;    /* light blue border */
+    --shadow: 0 2px 8px rgba(13, 110, 253, 0.08);
+    --shadow-lg: 0 6px 16px rgba(13, 110, 253, 0.12);
 }
 
 body {
     font-family: Arial, sans-serif;
-    background-color: var(--light-color);
+    background: linear-gradient(180deg, #ebf8ff 0%, #ffffff 60%);
     color: var(--dark-color);
     line-height: 1.6;
     margin: 0;
@@ -23,9 +24,21 @@ body {
 
 /* Navigation */
 .navbar {
-    background: var(--primary-color) !important;
+    background: #ffffff !important;
     box-shadow: var(--shadow);
-    border-bottom: 2px solid var(--border-color);
+    border-bottom: 1px solid var(--border-color);
+    min-height: 44px;
+}
+
+.navbar-brand {
+    color: var(--primary-color) !important;
+}
+.navbar-brand:hover {
+    color: var(--secondary-color) !important;
+}
+
+.navbar-text {
+    color: var(--primary-color) !important;
 }
 
 .navbar-brand {
@@ -49,11 +62,11 @@ body {
 }
 
 .card-header {
-    background: #f5f5f5;
+    background: linear-gradient(90deg, #f8fbff 0%, #eef5ff 100%);
     border-bottom: 1px solid var(--border-color);
     font-weight: bold;
-    color: var(--dark-color);
-    padding: 12px 16px;
+    color: var(--secondary-color);
+    padding: 10px 16px;
 }
 
 /* Stat Cards */
@@ -106,14 +119,14 @@ body {
     width: 35px;
     height: 35px;
     border-radius: 50%;
-    background: #f0f0f0;
+    background: #e0f2fe;
     display: flex;
     align-items: center;
     justify-content: center;
     font-size: 1rem;
     margin-right: 12px;
     flex-shrink: 0;
-    color: var(--dark-color);
+    color: var(--secondary-color);
 }
 
 .mini-stat-content {
@@ -141,20 +154,20 @@ body {
 /* Video Container */
 .video-container {
     position: relative;
-    background: #000;
+    background: radial-gradient(circle at 30% 20%, #e0f2fe 0%, #bae6fd 25%, #7dd3fc 60%, #0ea5e9 100%);
     border-radius: 4px;
     overflow: hidden;
-    min-height: 400px;
+    min-height: 520px;
     display: flex;
     align-items: center;
     justify-content: center;
 }
 
 .video-feed {
-    width: 100%;
-    height: auto;
-    max-height: 500px;
-    object-fit: contain;
+    width: 100% !important;
+    height: auto !important;
+    max-height: calc(100vh - 160px) !important; /* viewport-aware to avoid cropping */
+    object-fit: contain !important;
     border-radius: 4px;
 }
 
@@ -172,7 +185,7 @@ body {
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    background: rgba(0,0,0,0.4);
+    background: rgba(14,165,233,0.25);
     z-index: 2;
 }
 
@@ -354,9 +367,9 @@ body {
 }
 
 .btn-primary {
-    background: var(--primary-color);
+    background: linear-gradient(90deg, #38bdf8, #0ea5e9);
     color: white;
-    border-color: var(--primary-color);
+    border-color: #0ea5e9;
 }
 
 .btn-primary:hover {
@@ -364,8 +377,8 @@ body {
 }
 
 .btn-outline-primary {
-    border: 1px solid var(--primary-color);
-    color: var(--primary-color);
+    border: 1px solid #0ea5e9;
+    color: #0ea5e9;
     background: white;
 }
 
@@ -512,20 +525,20 @@ body {
 }
 
 .alert-danger {
-    background: #f5f5f5;
-    color: var(--dark-color);
+    background: #fff1f2;
+    color: #7f1d1d;
     border-left: 4px solid var(--danger-color);
 }
 
 .alert-success {
-    background: #f5f5f5;
-    color: var(--dark-color);
+    background: #ecfeff;
+    color: #065f46;
     border-left: 4px solid var(--success-color);
 }
 
 .alert-warning {
-    background: #f5f5f5;
-    color: var(--dark-color);
+    background: #fffbeb;
+    color: #78350f;
     border-left: 4px solid var(--warning-color);
 }
 

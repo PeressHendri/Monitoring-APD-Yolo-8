@@ -219,7 +219,7 @@ def main():
         print("✅ Network system ready!")
         print("🌐 Network interface available at:")
         print("   - Main Dashboard: http://0.0.0.0:5000")
-        print("   - Network Dashboard: http://0.0.0.0:5000/network")
+        print("   - Dashboard Jaringan: (digabung) http://0.0.0.0:5000")
         print("   - Violation Dashboard: http://0.0.0.0:5000/violations")
         print("   - API Status: http://0.0.0.0:5000/api/status")
         print("   - API Network Info: http://0.0.0.0:5000/api/network_info")

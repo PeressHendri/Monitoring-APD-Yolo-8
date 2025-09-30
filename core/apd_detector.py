@@ -25,35 +25,68 @@ class APDDetector(BaseMonitor):
         super().__init__()
         self.model_path = model_path
         self.model = None
+        self.models: List[YOLO] = []
         self.inference_ms = 0
         self._load_model()
     
     def _load_model(self):
-        """Load YOLO model untuk deteksi APD"""
+        """Load YOLO model untuk deteksi APD (mendukung ensemble)."""
         try:
-            print(f"🔄 Loading APD model: {self.model_path}")
-            self.model = YOLO(self.model_path)
-            print("✅ APD model loaded successfully")
-            
-            # Warm up model
-            dummy_frame = np.zeros((640, 640, 3), dtype=np.uint8)
-            _ = self.model(dummy_frame, conf=0.1, verbose=False, device=self.device)
-            print("✅ APD model warmed up")
-            
+            active_paths = []
+            if isinstance(self.settings.get('active_model_path'), list):
+                active_paths = self.settings.get('active_model_path')
+            elif isinstance(self.settings.get('active_model_path'), str):
+                active_paths = [self.settings.get('active_model_path')]
+            else:
+                active_paths = [self.model_path]
+
+            use_ensemble = bool(self.settings.get('ensemble_enabled')) and len(active_paths) > 1
+
+            if use_ensemble:
+                print(f"🔄 Loading ensemble models: {len(active_paths)}")
+                self.models = []
+                for p in active_paths:
+                    try:
+                        print(f"  • loading {p}")
+                        m = YOLO(p)
+                        # Warmup
+                        dummy = np.zeros((640, 640, 3), dtype=np.uint8)
+                        _ = m(dummy, conf=0.1, verbose=False, device=self.device)
+                        self.models.append(m)
+                    except Exception as e:
+                        print(f"⚠️ Failed to load model {p}: {e}")
+                self.model = self.models[0] if self.models else None
+                print(f"✅ Ensemble loaded: {len(self.models)} model(s)")
+            else:
+                print(f"🔄 Loading APD model: {self.model_path}")
+                self.model = YOLO(active_paths[0])
+                dummy_frame = np.zeros((640, 640, 3), dtype=np.uint8)
+                _ = self.model(dummy_frame, conf=0.1, verbose=False, device=self.device)
+                self.models = [self.model]
+                print("✅ APD model loaded and warmed up")
         except Exception as e:
-            print(f"❌ Error loading APD model: {e}")
+            print(f"❌ Error loading model(s): {e}")
             self.model = None
+            self.models = []
     
     def _infer_results(self, frame: np.ndarray, conf_threshold: Optional[float] = None) -> List:
         """Jalankan inferensi YOLO"""
         if conf_threshold is None:
             conf_threshold = self.conf_threshold
         
-        if self.model is None:
+        if not self.models:
             return []
         
         try:
-            return self.model(frame, conf=conf_threshold, verbose=False, device=self.device)
+            # Jalankan di semua model dan gabungkan
+            all_results = []
+            for m in self.models:
+                try:
+                    res = m(frame, conf=conf_threshold, verbose=False, device=self.device)
+                    all_results.extend(res)
+                except Exception as e:
+                    print(f"⚠️ Inference error on a model: {e}")
+            return all_results
         except Exception as e:
             print(f"⚠️ Inference error: {e}")
             return []
@@ -106,11 +139,11 @@ class APDDetector(BaseMonitor):
                 detection_center = ((x1 + x2) // 2, (y1 + y2) // 2)
                 print(f"🔍 DEBUG: Detected '{class_name}' (normalized: '{class_name_lower}') with confidence {improved_conf:.2f} at position {detection_center}")
                 
-                # Hitung deteksi untuk statistik
-                is_helmet = class_name_lower in ['helmet', 'Helmet']
-                is_no_helmet = class_name_lower in ['no_helmet', 'No_Helmet']
-                is_vest = class_name_lower in ['vest', 'Vest']
-                is_no_vest = class_name_lower in ['no_vest', 'No_Vest']
+                # Hitung deteksi untuk statistik (normalize checks)
+                is_helmet = 'helmet' in class_name_lower and 'no' not in class_name_lower
+                is_no_helmet = class_name_lower in ['no_helmet', 'no helm', 'no-helmet', 'no helmets', 'no_helm', 'no helmets'] or 'no_helmet' in class_name_lower or 'no helm' in class_name_lower
+                is_vest = 'vest' in class_name_lower and 'no' not in class_name_lower
+                is_no_vest = class_name_lower in ['no_vest', 'no vest', 'no-vest'] or 'no_vest' in class_name_lower or 'no vest' in class_name_lower
                 is_strap_ok = class_name_lower in ['good']
                 is_strap_not_ok = class_name_lower in ['bad-loose', 'bad-buckle']
                 
@@ -120,13 +153,13 @@ class APDDetector(BaseMonitor):
                     print(f"🔍 DEBUG: Helmet detected with confidence {improved_conf:.2f}")
                 if is_no_helmet:
                     no_helmet_count += 1
-                    print(f"🔍 DEBUG: No_Helmet detected with confidence {improved_conf:.2f}")
+                    print(f"🔍 DEBUG: Tidak Pakai Helm detected with confidence {improved_conf:.2f}")
                 if is_vest:
                     vest_count += 1
                     print(f"🔍 DEBUG: Vest detected with confidence {improved_conf:.2f}")
                 if is_no_vest:
                     no_vest_count += 1
-                    print(f"🔍 DEBUG: No_Vest detected with confidence {improved_conf:.2f}")
+                    print(f"🔍 DEBUG: Tidak Pakai Rompi detected with confidence {improved_conf:.2f}")
                 if is_strap_ok:
                     strap_ok_count += 1
                     print(f"🔍 DEBUG: Chinstrap FASTENED detected with confidence {improved_conf:.2f}")
@@ -194,6 +227,24 @@ class APDDetector(BaseMonitor):
             confidence = detection['confidence']
             x1, y1, x2, y2 = detection['bbox']
             
+            # Terjemahkan nama class untuk ditampilkan
+            class_name_lower = class_name.lower()
+            if 'no_helmet' in class_name_lower or class_name_lower in ['no helmet', 'no-helmet', 'no_helm']:
+                display_name = 'Tidak Pakai Helm'
+            elif 'no_vest' in class_name_lower or class_name_lower in ['no vest', 'no-vest']:
+                display_name = 'Tidak Pakai Rompi'
+            elif class_name_lower == 'helmet':
+                display_name = 'Helm'
+            elif class_name_lower == 'vest':
+                display_name = 'Rompi'
+            elif class_name_lower == 'good':
+                display_name = 'Tali Helm Terpasang'
+            elif class_name_lower in ['bad-loose', 'bad_buckle', 'bad-buckle']:
+                display_name = 'Tali Helm Tidak Terpasang'
+            else:
+                # Default: kapitalisasi awal kata untuk nama lain
+                display_name = class_name
+
             # Determine color based on class
             if 'helmet' in class_name.lower() and 'no' not in class_name.lower():
                 color = (0, 255, 0)  # Green for helmet
@@ -208,7 +259,7 @@ class APDDetector(BaseMonitor):
             cv2.rectangle(processed_frame, (x1, y1), (x2, y2), color, 2)
             
             # Draw label
-            label = f"{class_name}: {confidence:.2f}"
+            label = f"{display_name}: {confidence:.2f}"
             label_size = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 2)[0]
             cv2.rectangle(processed_frame, (x1, y1 - label_size[1] - 10), 
                          (x1 + label_size[0], y1), color, -1)
