@@ -28,6 +28,10 @@ class APDDetector(BaseMonitor):
         self.models: List[YOLO] = []
         self.inference_ms = 0
         self._load_model()
+        # NMS settings
+        self.nms_iou_threshold = float(self.settings.get('nms_iou_threshold', 0.45))
+        self.nms_class_aware = bool(self.settings.get('nms_class_aware', False))
+        self.nms_violation_bonus = float(self.settings.get('nms_violation_bonus', 0.05))
     
     def _load_model(self):
         """Load YOLO model untuk deteksi APD (mendukung ensemble)."""
@@ -90,6 +94,54 @@ class APDDetector(BaseMonitor):
         except Exception as e:
             print(f"⚠️ Inference error: {e}")
             return []
+
+    @staticmethod
+    def _iou(boxA: Tuple[int,int,int,int], boxB: Tuple[int,int,int,int]) -> float:
+        xA = max(boxA[0], boxB[0])
+        yA = max(boxA[1], boxB[1])
+        xB = min(boxA[2], boxB[2])
+        yB = min(boxA[3], boxB[3])
+        interW = max(0, xB - xA)
+        interH = max(0, yB - yA)
+        interArea = interW * interH
+        if interArea <= 0:
+            return 0.0
+        areaA = max(0, (boxA[2] - boxA[0])) * max(0, (boxA[3] - boxA[1]))
+        areaB = max(0, (boxB[2] - boxB[0])) * max(0, (boxB[3] - boxB[1]))
+        union = areaA + areaB - interArea
+        return (interArea / union) if union > 0 else 0.0
+
+    def _violation_priority_bonus(self, class_name_lower: str) -> float:
+        # Beri bonus kecil untuk kelas pelanggaran supaya tidak kalah oleh kelas patuh saat skor mirip
+        if any(k in class_name_lower for k in ['no_helmet', 'no-helmet', 'no helm', 'no_vest', 'no-vest', 'bad-loose', 'bad-buckle']):
+            return self.nms_violation_bonus
+        return 0.0
+
+    def _nms_global(self, dets: List[Dict]) -> List[Dict]:
+        if not dets:
+            return dets
+        # Sort by (conf + violation_bonus) desc
+        scored = []
+        for d in dets:
+            bonus = self._violation_priority_bonus(d['class_name'].lower())
+            scored.append((d['confidence'] + bonus, d))
+        scored.sort(key=lambda x: x[0], reverse=True)
+
+        picked: List[Dict] = []
+        while scored:
+            _, best = scored.pop(0)
+            picked.append(best)
+            remaining = []
+            for s, d in scored:
+                same_class = (d['class_name'] == best['class_name'])
+                if self.nms_class_aware and not same_class:
+                    remaining.append((s, d))
+                    continue
+                iou = self._iou(best['bbox'], d['bbox'])
+                if iou <= self.nms_iou_threshold:
+                    remaining.append((s, d))
+            scored = remaining
+        return picked
     
     def process_frame(self, frame: np.ndarray) -> Tuple[np.ndarray, List[Dict]]:
         """Process frame untuk deteksi APD"""
@@ -110,21 +162,32 @@ class APDDetector(BaseMonitor):
         strap_ok_count = 0
         strap_not_ok_count = 0
         
-        # Jalankan inferensi YOLO
+        # Jalankan inferensi YOLO (semua model)
         t0 = time.time()
         detection_conf_threshold = max(0.01, self.conf_threshold - 0.05)
-        results = self._infer_results(frame, conf_threshold=detection_conf_threshold)
+        results = self._infer_results(frame, conf_threshold=detection_conf_threshold) or []
         t1 = time.time()
         self.inference_ms = (t1 - t0) * 1000.0
         
-        detections = []
-        
+        # Kumpulkan deteksi mentah dari semua model
+        raw_dets: List[Dict] = []
         for r in results:
+            try:
+                names_map = getattr(r, 'names', None)
+                if names_map is None:
+                    # fallback ke model pertama jika ada
+                    names_map = self.models[0].names if (hasattr(self, 'models') and self.models) else getattr(self.model, 'names', {})
+            except Exception:
+                names_map = getattr(self.model, 'names', {})
+            # Pastikan ada boxes
+            if not hasattr(r, 'boxes') or r.boxes is None or r.boxes.data is None:
+                continue
             for *xyxy, conf, cls in r.boxes.data.tolist():
                 x1, y1, x2, y2 = map(int, xyxy)
-                
-                # Get class name
-                class_name = self.model.names[int(cls)]
+                try:
+                    class_name = names_map.get(int(cls), str(int(cls)))
+                except Exception:
+                    class_name = str(int(cls))
                 class_name_lower = class_name.lower()
                 
                 # Filter objek yang tidak diinginkan
@@ -132,78 +195,93 @@ class APDDetector(BaseMonitor):
                 if not is_allowed:
                     continue
                 
-                # Gunakan confidence yang sama untuk helm dan vest
                 improved_conf = filtered_conf
-                
-                # Debug: Tampilkan semua deteksi
-                detection_center = ((x1 + x2) // 2, (y1 + y2) // 2)
-                print(f"🔍 DEBUG: Detected '{class_name}' (normalized: '{class_name_lower}') with confidence {improved_conf:.2f} at position {detection_center}")
-                
-                # Hitung deteksi untuk statistik (normalize checks)
-                is_helmet = 'helmet' in class_name_lower and 'no' not in class_name_lower
-                is_no_helmet = class_name_lower in ['no_helmet', 'no helm', 'no-helmet', 'no helmets', 'no_helm', 'no helmets'] or 'no_helmet' in class_name_lower or 'no helm' in class_name_lower
-                is_vest = 'vest' in class_name_lower and 'no' not in class_name_lower
-                is_no_vest = class_name_lower in ['no_vest', 'no vest', 'no-vest'] or 'no_vest' in class_name_lower or 'no vest' in class_name_lower
-                is_strap_ok = class_name_lower in ['good']
-                is_strap_not_ok = class_name_lower in ['bad-loose', 'bad-buckle']
-                
-                # Count all detections
-                if is_helmet:
-                    helmet_count += 1
-                    print(f"🔍 DEBUG: Helmet detected with confidence {improved_conf:.2f}")
-                if is_no_helmet:
-                    no_helmet_count += 1
-                    print(f"🔍 DEBUG: Tidak Pakai Helm detected with confidence {improved_conf:.2f}")
-                if is_vest:
-                    vest_count += 1
-                    print(f"🔍 DEBUG: Vest detected with confidence {improved_conf:.2f}")
-                if is_no_vest:
-                    no_vest_count += 1
-                    print(f"🔍 DEBUG: Tidak Pakai Rompi detected with confidence {improved_conf:.2f}")
-                if is_strap_ok:
-                    strap_ok_count += 1
-                    print(f"🔍 DEBUG: Chinstrap FASTENED detected with confidence {improved_conf:.2f}")
-                if is_strap_not_ok:
-                    strap_not_ok_count += 1
-                    print(f"🔍 DEBUG: Chinstrap UNFASTENED detected with confidence {improved_conf:.2f}")
-                
-                # Tracking pelanggaran per person
-                is_violation = is_no_helmet or is_no_vest or is_strap_not_ok
-                
-                if is_violation:
-                    bbox = (x1, y1, x2, y2)
-                    person_id = self.find_closest_person(bbox)
-                    
-                    if person_id is None:
-                        person_id = self.create_new_person(bbox)
-                    
-                    # Update person data
-                    person_data = self.tracked_persons[person_id]
-                    person_data['bbox'] = bbox
-                    person_data['last_seen'] = time.time()
-                    person_data['stable_count'] += 1
-                    
-                    # Only log violations for stable detections
-                    if person_data['stable_count'] >= self.stable_threshold:
-                        violation_types = []
-                        if is_no_helmet:
-                            violation_types.append("Tidak Pakai Helm")
-                        if is_no_vest:
-                            violation_types.append("Tidak Pakai Rompi")
-                        if is_strap_not_ok:
-                            violation_types.append("Tali Helm Tidak Terpasang")
-                        
-                        if violation_types:
-                            person_data['violations'].update(violation_types)
-                            print(f"🚨 VIOLATION: {person_id} - {', '.join(violation_types)} (confidence: {improved_conf:.2f})")
-                
-                # Store detection info
-                detections.append({
-                    'class': class_name,
-                    'confidence': improved_conf,
+                raw_dets.append({
                     'bbox': (x1, y1, x2, y2),
-                    'center': detection_center
+                    'confidence': improved_conf,
+                    'class_id': int(cls),
+                    'class_name': class_name
                 })
+
+        # Terapkan NMS global untuk mengurangi duplikasi lintas-model
+        filtered = self._nms_global(raw_dets)
+        
+        detections = []
+        for det in filtered:
+            x1, y1, x2, y2 = det['bbox']
+            class_name = det['class_name']
+            class_name_lower = class_name.lower()
+            improved_conf = det['confidence']
+            detection_center = ((x1 + x2) // 2, (y1 + y2) // 2)
+                
+            # Debug: Tampilkan semua deteksi sesudah NMS
+            print(f"🔍 DET: '{class_name}' conf {improved_conf:.2f} at {detection_center}")
+            
+            # Hitung deteksi untuk statistik (normalize checks)
+            is_helmet = 'helmet' in class_name_lower and 'no' not in class_name_lower
+            is_no_helmet = class_name_lower in ['no_helmet', 'no helm', 'no-helmet', 'no helmets', 'no_helm', 'no helmets'] or 'no_helmet' in class_name_lower or 'no helm' in class_name_lower
+            is_vest = 'vest' in class_name_lower and 'no' not in class_name_lower
+            is_no_vest = class_name_lower in ['no_vest', 'no vest', 'no-vest'] or 'no_vest' in class_name_lower or 'no vest' in class_name_lower
+            is_strap_ok = class_name_lower in ['good']
+            is_strap_not_ok = class_name_lower in ['bad-loose', 'bad-buckle']
+            
+            # Count all detections
+            if is_helmet:
+                helmet_count += 1
+                print(f"🔍 DEBUG: Helmet detected with confidence {improved_conf:.2f}")
+            if is_no_helmet:
+                no_helmet_count += 1
+                print(f"🔍 DEBUG: Tidak Pakai Helm detected with confidence {improved_conf:.2f}")
+            if is_vest:
+                vest_count += 1
+                print(f"🔍 DEBUG: Vest detected with confidence {improved_conf:.2f}")
+            if is_no_vest:
+                no_vest_count += 1
+                print(f"🔍 DEBUG: Tidak Pakai Rompi detected with confidence {improved_conf:.2f}")
+            if is_strap_ok:
+                strap_ok_count += 1
+                print(f"🔍 DEBUG: Chinstrap FASTENED detected with confidence {improved_conf:.2f}")
+            if is_strap_not_ok:
+                strap_not_ok_count += 1
+                print(f"🔍 DEBUG: Chinstrap UNFASTENED detected with confidence {improved_conf:.2f}")
+            
+            # Tracking pelanggaran per person
+            is_violation = is_no_helmet or is_no_vest or is_strap_not_ok
+            
+            if is_violation:
+                bbox = (x1, y1, x2, y2)
+                person_id = self.find_closest_person(bbox)
+                
+                if person_id is None:
+                    person_id = self.create_new_person(bbox)
+                
+                # Update person data
+                person_data = self.tracked_persons[person_id]
+                person_data['bbox'] = bbox
+                person_data['last_seen'] = time.time()
+                person_data['stable_count'] += 1
+                
+                # Only log violations for stable detections
+                if person_data['stable_count'] >= self.stable_threshold:
+                    violation_types = []
+                    if is_no_helmet:
+                        violation_types.append("Tidak Pakai Helm")
+                    if is_no_vest:
+                        violation_types.append("Tidak Pakai Rompi")
+                    if is_strap_not_ok:
+                        violation_types.append("Tali Helm Tidak Terpasang")
+                    
+                    if violation_types:
+                        person_data['violations'].update(violation_types)
+                        print(f"🚨 VIOLATION: {person_id} - {', '.join(violation_types)} (confidence: {improved_conf:.2f})")
+            
+            # Store detection info
+            detections.append({
+                'class': class_name,
+                'confidence': improved_conf,
+                'bbox': (x1, y1, x2, y2),
+                'center': detection_center
+            })
         
         # Update counters
         self.current_helmet_count = helmet_count

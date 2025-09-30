@@ -13,7 +13,11 @@
   ],
   "active_model_path": ["runs/train/apd_detection_combined3/weights/best.pt", "runs/train/chinstrap_combined/weights/best.pt"],
   "ensemble_enabled": true,
-  "helmet_conf_threshold": 0.10,
+  "helmet_conf_threshold": 0.20,
   "vest_conf_threshold": 0.15,
   "filter_other_objects": true
+  ,
+  "nms_iou_threshold": 0.45,
+  "nms_class_aware": false,
+  "nms_violation_bonus": 0.05
 }

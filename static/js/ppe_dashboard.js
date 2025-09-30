@@ -94,6 +94,22 @@ class PPEDashboard {
         if (this.elements.refreshClientsBtn) {
             this.elements.refreshClientsBtn.addEventListener('click', () => this.refreshClients());
         }
+
+        // Test alarm button
+        try {
+            const testAlarmBtn = document.getElementById('test-alarm');
+            if (testAlarmBtn) {
+                testAlarmBtn.addEventListener('click', () => {
+                    try { this.unlockAudio(); } catch (_) {}
+                    this.playAlarmSound();
+                });
+            }
+        } catch (_) {}
+
+        // Global audio unlock on first user gesture
+        const unlockOnce = () => { try { this.unlockAudio(); } catch (_) {} document.removeEventListener('click', unlockOnce, true); document.removeEventListener('touchstart', unlockOnce, true); };
+        document.addEventListener('click', unlockOnce, true);
+        document.addEventListener('touchstart', unlockOnce, true);
     }
 
     async startDetection() {
@@ -319,7 +335,7 @@ class PPEDashboard {
         }
         
         // Check for violations and trigger alarm
-        if (data.no_helmet_count > 0 || data.no_vest_count > 0) {
+        if (data.no_helmet_count > 0 || data.no_vest_count > 0 || data.strap_not_ok_count > 0) {
             this.triggerAlarm(data);
         } else {
             this.stopAlarm();
@@ -345,6 +361,26 @@ class PPEDashboard {
             this.alarmActive = false;
             this.elements.violationsDetected.classList.remove('alarm-active');
         }
+    }
+
+    unlockAudio() {
+        if (this._audioUnlocked || !this.alarmAudio) return;
+        try {
+            const prevVol = this.alarmAudio.volume || 1.0;
+            this.alarmAudio.volume = 0.0;
+            const p = this.alarmAudio.play();
+            if (p && typeof p.then === 'function') {
+                p.then(() => {
+                    try { this.alarmAudio.pause(); this.alarmAudio.currentTime = 0; } catch (_) {}
+                    this.alarmAudio.volume = prevVol;
+                    this._audioUnlocked = true;
+                }).catch(() => { this.alarmAudio.volume = prevVol; });
+            } else {
+                try { this.alarmAudio.pause(); this.alarmAudio.currentTime = 0; } catch (_) {}
+                this.alarmAudio.volume = prevVol;
+                this._audioUnlocked = true;
+            }
+        } catch (_) {}
     }
 
     playAlarmSound() {
