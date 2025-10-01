@@ -53,6 +53,7 @@ class BaseMonitor(ABC):
         self.allowed_classes_lower = {c.lower() for c in self.allowed_classes}
         self.helmet_conf_threshold = self.settings.get('helmet_conf_threshold', 0.15)
         self.vest_conf_threshold = self.settings.get('vest_conf_threshold', 0.15)
+        self.strip_conf_threshold = self.settings.get('strip_conf_threshold', 0.10)
         
         # Alarm/violation state
         self.last_violation_ts = 0.0
@@ -308,10 +309,14 @@ class BaseMonitor(ABC):
             print(f"🚫 FILTERED: {class_name} (not in allowed classes)")
             return False, confidence
         
-        # Apply same confidence threshold for helmet and vest
+        # Apply confidence thresholds for different APD types
         if 'helmet' in class_name.lower() or 'vest' in class_name.lower():
             if confidence < self.helmet_conf_threshold:
                 print(f"🚫 APD FILTERED: {class_name} confidence {confidence:.3f} below threshold {self.helmet_conf_threshold}")
+                return False, confidence
+        elif 'good' in class_name.lower() or 'bad' in class_name.lower() or 'loose' in class_name.lower() or 'buckle' in class_name.lower():
+            if confidence < self.strip_conf_threshold:
+                print(f"🚫 STRIP FILTERED: {class_name} confidence {confidence:.3f} below threshold {self.strip_conf_threshold}")
                 return False, confidence
         
         return True, confidence
