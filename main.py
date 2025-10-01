@@ -11,7 +11,7 @@ def main():
     """Main application entry point"""
     print("🚀 APD Monitoring System - Starting...")
     print("=" * 50)
-    
+    detector = None
     try:
         # Initialize APD detector
         print("🔄 Initializing APD detector...")
@@ -41,8 +41,6 @@ def main():
         
     except KeyboardInterrupt:
         print("\n🛑 Shutting down...")
-        detector.stop_camera()
-        print("✅ Shutdown complete")
         return 0
         
     except Exception as e:
@@ -50,6 +48,12 @@ def main():
         import traceback
         traceback.print_exc()
         return 1
+    finally:
+        try:
+            if detector is not None:
+                detector.stop_camera()
+        except Exception:
+            pass
 
 if __name__ == '__main__':
     sys.exit(main())
