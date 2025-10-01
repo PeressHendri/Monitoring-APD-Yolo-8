@@ -39,6 +39,8 @@ class BaseMonitor(ABC):
         self.person_counter = 0
         self.tracking_threshold = 100
         self.stable_threshold = 3
+        # Lock untuk state bersama agar thread-safe saat diakses dari beberapa thread (stream/API)
+        self._state_lock = threading.Lock()
         
         # Filter objek
         self.filter_other_objects = self.settings.get('filter_other_objects', True)
@@ -367,39 +369,41 @@ class BaseMonitor(ABC):
         best_iou = 0
         closest_person_id = None
         
-        for person_id, person_data in self.tracked_persons.items():
-            tracked_bbox = person_data['bbox']
-            iou = self._calculate_iou(bbox, tracked_bbox)
-            
-            if iou > best_iou and iou > 0.3:  # Minimal IoU 0.3 untuk dianggap sama
-                best_iou = iou
-                closest_person_id = person_id
+        with self._state_lock:
+            for person_id, person_data in self.tracked_persons.items():
+                tracked_bbox = person_data['bbox']
+                iou = self._calculate_iou(bbox, tracked_bbox)
+                
+                if iou > best_iou and iou > 0.3:  # Minimal IoU 0.3 untuk dianggap sama
+                    best_iou = iou
+                    closest_person_id = person_id
         
         return closest_person_id
     
     def create_new_person(self, bbox: Tuple) -> str:
         """Buat person ID baru dengan bounding box"""
-        self.person_counter += 1
-        person_id = f"Person_{self.person_counter}"
-        self.tracked_persons[person_id] = {
-            'bbox': bbox,
-            'last_seen': time.time(),
-            'violations': set(),
-            'stable_count': 1
-        }
-        return person_id
+        with self._state_lock:
+            self.person_counter += 1
+            person_id = f"Person_{self.person_counter}"
+            self.tracked_persons[person_id] = {
+                'bbox': bbox,
+                'last_seen': time.time(),
+                'violations': set(),
+                'stable_count': 1
+            }
+            return person_id
     
     def cleanup_old_persons(self):
         """Hapus person yang sudah lama tidak terlihat"""
         current_time = time.time()
         persons_to_remove = []
-        
-        for person_id, person_data in self.tracked_persons.items():
-            if current_time - person_data['last_seen'] > 10:  # 10 detik timeout
-                persons_to_remove.append(person_id)
-        
+        with self._state_lock:
+            for person_id, person_data in list(self.tracked_persons.items()):
+                if current_time - person_data['last_seen'] > 10:  # 10 detik timeout
+                    persons_to_remove.append(person_id)
+            for person_id in persons_to_remove:
+                del self.tracked_persons[person_id]
         for person_id in persons_to_remove:
-            del self.tracked_persons[person_id]
             print(f"🧹 Cleaned up old person: {person_id}")
     
     @abstractmethod

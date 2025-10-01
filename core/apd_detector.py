@@ -10,7 +10,7 @@ from .database import APDDatabase
 class APDDetector(BaseMonitor):
     """Detector untuk APD (Alat Pelindung Diri)"""
     
-    def __init__(self, model_path: str = "runs/train/apd_detection_combined3/weights/best.pt"):
+    def __init__(self, model_path: str = "runs/train/apd_detection_combined3/weights/best.pt", db: Optional[APDDatabase] = None):
         """Initialize APD detector"""
         super().__init__()
         self.model_path = model_path
@@ -25,8 +25,8 @@ class APDDetector(BaseMonitor):
         # Logging & timestamps
         self.debug_logging = bool(self.settings.get('debug_logging', False))
         self.last_update_ts = 0.0
-        # Database
-        self.db = APDDatabase()
+        # Database (dependency injection)
+        self.db = db if db is not None else APDDatabase()
         self.current_session_id = None
     
     def _load_model(self):
@@ -262,11 +262,22 @@ class APDDetector(BaseMonitor):
                 if person_id is None:
                     person_id = self.create_new_person(bbox)
                 
-                # Update person data
-                person_data = self.tracked_persons[person_id]
-                person_data['bbox'] = bbox
-                person_data['last_seen'] = time.time()
-                person_data['stable_count'] += 1
+                # Update person data (thread-safe)
+                with self._state_lock:
+                    person_data = self.tracked_persons.get(person_id)
+                    if person_data is None:
+                        # Person might have been cleaned up concurrently
+                        person_data = {
+                            'bbox': bbox,
+                            'last_seen': time.time(),
+                            'violations': set(),
+                            'stable_count': 1
+                        }
+                        self.tracked_persons[person_id] = person_data
+                    else:
+                        person_data['bbox'] = bbox
+                        person_data['last_seen'] = time.time()
+                        person_data['stable_count'] += 1
                 
                 # Only log violations for stable detections
                 if person_data['stable_count'] >= self.stable_threshold:
@@ -279,7 +290,8 @@ class APDDetector(BaseMonitor):
                         violation_types.append("Tali Helm Tidak Terpasang")
                     
                     if violation_types:
-                        person_data['violations'].update(violation_types)
+                        with self._state_lock:
+                            self.tracked_persons.get(person_id, {}).setdefault('violations', set()).update(violation_types)
                         if self.debug_logging:
                             print(f"🚨 VIOLATION: {person_id} - {', '.join(violation_types)} (confidence: {improved_conf:.2f})")
                         

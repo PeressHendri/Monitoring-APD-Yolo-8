@@ -606,9 +606,15 @@ class WebServer:
     def _get_violation_status(self) -> Dict[str, Any]:
         """Get violation status untuk API"""
         status = self.detector.get_status()
+        # Akses state bersama dengan lock untuk menghindari race condition
+        try:
+            with getattr(self.detector, '_state_lock'):
+                total_tracked = len(self.detector.tracked_persons)
+        except Exception:
+            total_tracked = len(self.detector.tracked_persons)
         
         return {
-            'total_violations': len(self.detector.tracked_persons),
+            'total_violations': total_tracked,
             'current_violations': {
                 'total_current': status['no_helmet_count'] + status['no_vest_count'] + status['strap_not_ok_count'],
                 'no_helmet': status['no_helmet_count'],
@@ -623,14 +629,19 @@ class WebServer:
         """Get recent violations"""
         recent_violations = []
         current_time = time.time()
+        try:
+            with getattr(self.detector, '_state_lock'):
+                items = list(self.detector.tracked_persons.items())
+        except Exception:
+            items = list(self.detector.tracked_persons.items())
         
-        for person_id, person_data in self.detector.tracked_persons.items():
-            if person_data['violations'] and current_time - person_data['last_seen'] < 60:  # Last minute
+        for person_id, person_data in items:
+            if person_data.get('violations') and current_time - person_data.get('last_seen', 0) < 60:  # Last minute
                 recent_violations.append({
                     'person_id': person_id,
-                    'violation_types': list(person_data['violations']),
-                    'timestamp': person_data['last_seen'],
-                    'time_ago': current_time - person_data['last_seen']
+                    'violation_types': list(person_data.get('violations', [])),
+                    'timestamp': person_data.get('last_seen', current_time),
+                    'time_ago': current_time - person_data.get('last_seen', current_time)
                 })
         
         return recent_violations
