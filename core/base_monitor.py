@@ -169,26 +169,44 @@ class BaseMonitor(ABC):
             print(f"⚠️ Error parsing settings file: {e}")
             return {}
     
-    def start_camera(self, camera_index: int = 0) -> bool:
+    def start_camera(self, camera_source: str = None) -> bool:
         """Start camera dengan error handling dan fallback"""
         try:
             cv2.setLogLevel(0)  # Suppress OpenCV warnings
             
-            # Coba camera index yang diminta
-            self.camera = cv2.VideoCapture(camera_index)
+            # Gunakan camera_source dari settings atau parameter
+            if camera_source is None:
+                camera_type = self.settings.get('camera_type', 'webcam')
+                if camera_type == 'rtsp':
+                    camera_source = self.settings.get('rtsp_url', 0)
+                elif camera_type == 'http':
+                    camera_source = self.settings.get('http_url', 0)
+                else:
+                    camera_source = self.settings.get('camera_source', 0)
+            
+            print(f"🔄 Mencoba koneksi ke: {camera_source}")
+            
+            # Coba camera source (bisa index atau RTSP/HTTP URL)
+            if isinstance(camera_source, str) and camera_source.startswith(('rtsp://', 'http://', 'https://')):
+                # RTSP/HTTP stream
+                self.camera = cv2.VideoCapture(camera_source)
+                # Set buffer size untuk RTSP (mengurangi delay)
+                self.camera.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+            else:
+                # Camera index (webcam)
+                self.camera = cv2.VideoCapture(int(camera_source))
             
             if not self.camera.isOpened():
-                print(f"❌ Camera {camera_index} tidak dapat dibuka, mencoba camera lain...")
+                print(f"❌ Camera source {camera_source} tidak dapat dibuka, mencoba fallback...")
                 
-                # Coba camera index lain (0-5)
-                for i in range(6):
-                    if i == camera_index:
-                        continue
-                    self.camera = cv2.VideoCapture(i)
-                    if self.camera.isOpened():
-                        print(f"✅ Camera {i} berhasil dibuka sebagai fallback")
-                        camera_index = i
-                        break
+                # Jika RTSP gagal, coba webcam fallback
+                if isinstance(camera_source, str) and camera_source.startswith(('rtsp://', 'http://', 'https://')):
+                    print("🔄 RTSP gagal, mencoba webcam...")
+                    for i in range(6):
+                        self.camera = cv2.VideoCapture(i)
+                        if self.camera.isOpened():
+                            print(f"✅ Webcam {i} berhasil dibuka sebagai fallback")
+                            break
                 
                 if not self.camera.isOpened():
                     print("❌ Tidak ada camera yang tersedia, menggunakan video demo...")
@@ -210,7 +228,7 @@ class BaseMonitor(ABC):
                     self.is_running = True
                     return True
             
-            print(f"✅ Camera {camera_index} berhasil diinisialisasi")
+            print(f"✅ Camera source {camera_source} berhasil diinisialisasi")
             self.is_running = True
             return True
             

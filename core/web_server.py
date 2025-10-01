@@ -13,9 +13,11 @@ import cv2
 import numpy as np
 import time
 from datetime import datetime
-from flask import Flask, render_template, Response, jsonify, request
+from flask import Flask, render_template, Response, jsonify, request, send_file
 from typing import Dict, Any, Generator, List
 from .apd_detector import APDDetector
+from .export_manager import ExportManager
+import io
 
 
 class WebServer:
@@ -36,6 +38,8 @@ class WebServer:
         # Simple client tracking
         self._clients = set()
         self._server_start_time = time.time()
+        # Export manager
+        self.export_manager = ExportManager(detector.db)
         self._setup_routes()
     
     def _setup_routes(self):
@@ -96,6 +100,22 @@ class WebServer:
                 status.get('no_helmet_count', 0) + status.get('no_vest_count', 0) + status.get('strap_not_ok_count', 0)
             )
             status['last_violation_ts'] = getattr(self.detector, 'last_violation_ts', 0)
+            
+            # Add database statistics
+            try:
+                db_stats = self.detector.db.get_violation_stats(days=1)
+                status['total_violations'] = db_stats['total_violations']
+                status['today_violations'] = db_stats['total_violations']
+                status['helmet_violations'] = db_stats['helmet_violations']
+                status['vest_violations'] = db_stats['vest_violations']
+                status['strap_violations'] = db_stats['strap_violations']
+            except Exception:
+                status['total_violations'] = 0
+                status['today_violations'] = 0
+                status['helmet_violations'] = 0
+                status['vest_violations'] = 0
+                status['strap_violations'] = 0
+            
             return jsonify(status)
         
         @self.app.route('/api/violation_status')
@@ -134,6 +154,42 @@ class WebServer:
                 value = max(0.01, min(1.0, value))
                 self.detector.conf_threshold = value
                 return jsonify({'status': 'success', 'conf_threshold': value})
+            except Exception as e:
+                return jsonify({'status': 'error', 'message': str(e)}), 400
+
+        @self.app.route('/api/set_camera', methods=['POST'])
+        def api_set_camera():
+            """Setel camera source (webcam/RTSP/HTTP)"""
+            try:
+                data = request.get_json(silent=True) or {}
+                camera_type = data.get('camera_type', 'webcam')
+                camera_source = data.get('camera_source', 0)
+                
+                # Update settings
+                self.detector.settings['camera_type'] = camera_type
+                if camera_type == 'rtsp':
+                    self.detector.settings['rtsp_url'] = camera_source
+                elif camera_type == 'http':
+                    self.detector.settings['http_url'] = camera_source
+                else:
+                    self.detector.settings['camera_source'] = int(camera_source)
+                
+                # Save settings
+                self.detector.save_settings()
+                
+                # Restart camera jika sedang berjalan
+                if self.detector.is_running:
+                    self.detector.stop_camera()
+                    time.sleep(1)
+                    success = self.detector.start_camera()
+                    if not success:
+                        return jsonify({'status': 'error', 'message': 'Gagal memulai camera baru'}), 500
+                
+                return jsonify({
+                    'status': 'success', 
+                    'camera_type': camera_type,
+                    'camera_source': camera_source
+                })
             except Exception as e:
                 return jsonify({'status': 'error', 'message': str(e)}), 400
 
@@ -180,21 +236,20 @@ class WebServer:
 
         @self.app.route('/api/history')
         def api_history():
-            """Kembalikan riwayat pelanggaran singkat dari tracked persons (sederhana)"""
+            """Kembalikan riwayat pelanggaran dari database"""
             try:
-                history = []
-                current_time = time.time()
-                for person_id, person_data in self.detector.tracked_persons.items():
-                    for vt in list(person_data.get('violations', set())):
-                        history.append({
-                            'timestamp': person_data.get('last_seen', current_time),
-                            'person_id': person_id,
-                            'violation_type': vt,
-                            'confidence': 0.0
-                        })
-                # Urutkan terbaru dulu dan batasi
-                history.sort(key=lambda x: x['timestamp'], reverse=True)
-                history = history[:100]
+                limit = request.args.get('limit', 100, type=int)
+                offset = request.args.get('offset', 0, type=int)
+                start_date = request.args.get('start_date')
+                end_date = request.args.get('end_date')
+                
+                history = self.detector.db.get_violations(
+                    limit=limit, 
+                    offset=offset, 
+                    start_date=start_date, 
+                    end_date=end_date
+                )
+                
                 return jsonify({'status': 'success', 'history': history})
             except Exception as e:
                 return jsonify({'status': 'error', 'message': str(e)}), 500
@@ -231,6 +286,164 @@ class WebServer:
                 })
             except Exception:
                 return jsonify({'connected_clients': []})
+        
+        @self.app.route('/api/stats')
+        def api_stats():
+            """API violation statistics"""
+            try:
+                days = request.args.get('days', 30, type=int)
+                stats = self.detector.db.get_violation_stats(days=days)
+                return jsonify({'status': 'success', 'stats': stats})
+            except Exception as e:
+                return jsonify({'status': 'error', 'message': str(e)}), 500
+        
+        @self.app.route('/api/logs')
+        def api_logs():
+            """API system logs"""
+            try:
+                level = request.args.get('level')
+                limit = request.args.get('limit', 100, type=int)
+                logs = self.detector.db.get_system_logs(level=level, limit=limit)
+                return jsonify({'status': 'success', 'logs': logs})
+            except Exception as e:
+                return jsonify({'status': 'error', 'message': str(e)}), 500
+        
+        @self.app.route('/api/cleanup', methods=['POST'])
+        def api_cleanup():
+            """API cleanup old data"""
+            try:
+                data = request.get_json(silent=True) or {}
+                days_to_keep = data.get('days_to_keep', 30)
+                result = self.detector.db.cleanup_old_data(days_to_keep)
+                return jsonify({'status': 'success', 'result': result})
+            except Exception as e:
+                return jsonify({'status': 'error', 'message': str(e)}), 500
+        
+        @self.app.route('/api/database/info')
+        def api_database_info():
+            """API database information"""
+            try:
+                info = self.detector.db.get_database_info()
+                return jsonify({'status': 'success', 'info': info})
+            except Exception as e:
+                return jsonify({'status': 'error', 'message': str(e)}), 500
+        
+        @self.app.route('/api/export/csv')
+        def api_export_csv():
+            """API export violations to CSV"""
+            try:
+                limit = request.args.get('limit', 1000, type=int)
+                start_date = request.args.get('start_date')
+                end_date = request.args.get('end_date')
+                
+                violations = self.detector.db.get_violations(
+                    limit=limit,
+                    start_date=start_date,
+                    end_date=end_date
+                )
+                
+                csv_content = self.export_manager.export_violations_csv(violations)
+                
+                # Create response
+                output = io.BytesIO()
+                output.write(csv_content.encode('utf-8'))
+                output.seek(0)
+                
+                timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+                filename = f"apd_violations_{timestamp}.csv"
+                
+                return send_file(
+                    output,
+                    mimetype='text/csv',
+                    as_attachment=True,
+                    download_name=filename
+                )
+            except Exception as e:
+                return jsonify({'status': 'error', 'message': str(e)}), 500
+        
+        @self.app.route('/api/export/excel')
+        def api_export_excel():
+            """API export violations to Excel"""
+            try:
+                limit = request.args.get('limit', 1000, type=int)
+                start_date = request.args.get('start_date')
+                end_date = request.args.get('end_date')
+                
+                violations = self.detector.db.get_violations(
+                    limit=limit,
+                    start_date=start_date,
+                    end_date=end_date
+                )
+                
+                excel_content = self.export_manager.export_violations_excel(violations)
+                
+                # Create response
+                output = io.BytesIO(excel_content)
+                output.seek(0)
+                
+                timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+                filename = f"apd_violations_{timestamp}.xlsx"
+                
+                return send_file(
+                    output,
+                    mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                    as_attachment=True,
+                    download_name=filename
+                )
+            except Exception as e:
+                return jsonify({'status': 'error', 'message': str(e)}), 500
+        
+        @self.app.route('/api/export/pdf')
+        def api_export_pdf():
+            """API export violations to PDF"""
+            try:
+                limit = request.args.get('limit', 1000, type=int)
+                start_date = request.args.get('start_date')
+                end_date = request.args.get('end_date')
+                
+                violations = self.detector.db.get_violations(
+                    limit=limit,
+                    start_date=start_date,
+                    end_date=end_date
+                )
+                
+                pdf_content = self.export_manager.export_violations_pdf(violations)
+                
+                # Create response
+                output = io.BytesIO(pdf_content)
+                output.seek(0)
+                
+                timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+                filename = f"apd_violations_{timestamp}.pdf"
+                
+                return send_file(
+                    output,
+                    mimetype='application/pdf',
+                    as_attachment=True,
+                    download_name=filename
+                )
+            except Exception as e:
+                return jsonify({'status': 'error', 'message': str(e)}), 500
+        
+        @self.app.route('/api/export/statistics')
+        def api_export_statistics():
+            """API export comprehensive statistics report"""
+            try:
+                days = request.args.get('days', 30, type=int)
+                report = self.export_manager.export_statistics_report(days=days)
+                return jsonify({'status': 'success', 'report': report})
+            except Exception as e:
+                return jsonify({'status': 'error', 'message': str(e)}), 500
+        
+        @self.app.route('/api/export/daily_summary')
+        def api_export_daily_summary():
+            """API export daily summary"""
+            try:
+                date = request.args.get('date')
+                summary = self.export_manager.export_daily_summary(date=date)
+                return jsonify({'status': 'success', 'summary': summary})
+            except Exception as e:
+                return jsonify({'status': 'error', 'message': str(e)}), 500
     
     def _generate_frames(self) -> Generator[bytes, None, None]:
         """Generate frames untuk video feed"""

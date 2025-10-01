@@ -1,5 +1,8 @@
 {
   "camera_source": 0,
+  "camera_type": "webcam",
+  "rtsp_url": "rtsp://username:password@ip_address:port/stream_path",
+  "http_url": "http://ip_address:port/video",
   "conf_threshold": 0.3,
   "alarm_enabled": true,
   "host": "0.0.0.0",
@@ -16,8 +19,7 @@
   "helmet_conf_threshold": 0.25,
   "vest_conf_threshold": 0.15,
   "strip_conf_threshold": 0.10,
-  "filter_other_objects": true
-  ,
+  "filter_other_objects": true,
   "nms_iou_threshold": 0.45,
   "nms_class_aware": false,
   "nms_violation_bonus": 0.05

@@ -1,14 +1,3 @@
-#!/usr/bin/env python3
-"""
-Network Main Application - APD Monitoring System
-================================================
-
-Network application menggunakan hirarki OOP yang bersih.
-
-Author: AI Assistant
-Date: 2024
-"""
-
 import sys
 import os
 import warnings

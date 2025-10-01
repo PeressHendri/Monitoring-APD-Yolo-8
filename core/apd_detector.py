@@ -1,20 +1,10 @@
-#!/usr/bin/env python3
-"""
-APD Detector Class - APD Monitoring System
-==========================================
-
-Class untuk deteksi APD (Alat Pelindung Diri) menggunakan YOLO.
-
-Author: AI Assistant
-Date: 2024
-"""
-
 import cv2
 import numpy as np
 import time
 from typing import Dict, List, Tuple, Optional, Any
 from ultralytics import YOLO
 from .base_monitor import BaseMonitor
+from .database import APDDatabase
 
 
 class APDDetector(BaseMonitor):
@@ -35,6 +25,9 @@ class APDDetector(BaseMonitor):
         # Logging & timestamps
         self.debug_logging = bool(self.settings.get('debug_logging', False))
         self.last_update_ts = 0.0
+        # Database
+        self.db = APDDatabase()
+        self.current_session_id = None
     
     def _load_model(self):
         """Load YOLO model untuk deteksi APD (mendukung ensemble)."""
@@ -289,6 +282,10 @@ class APDDetector(BaseMonitor):
                         person_data['violations'].update(violation_types)
                         if self.debug_logging:
                             print(f"🚨 VIOLATION: {person_id} - {', '.join(violation_types)} (confidence: {improved_conf:.2f})")
+                        
+                        # Log to database
+                        for violation_type in violation_types:
+                            self._log_violation_to_db(person_id, violation_type, improved_conf, bbox)
             
             # Store detection info
             detections.append({
@@ -341,6 +338,10 @@ class APDDetector(BaseMonitor):
             self.last_update_ts = _t.time()
         except Exception:
             pass
+
+        # Start session if not already started
+        if self.is_running and not self.current_session_id:
+            self._start_session()
 
         # Draw detections on frame
         processed_frame = self._draw_detections(frame, detections)
@@ -410,5 +411,34 @@ class APDDetector(BaseMonitor):
             'strap_ok_count': self.current_strap_ok_count,
             'strap_not_ok_count': self.current_strap_not_ok_count,
             'tracked_persons': len(self.tracked_persons),
-            'model_loaded': self.model is not None
+            'model_loaded': self.model is not None,
+            'session_id': self.current_session_id
         }
+    
+    def _start_session(self):
+        """Start database session"""
+        if not self.current_session_id:
+            import uuid
+            self.current_session_id = f"APD_{uuid.uuid4().hex[:8].upper()}"
+            self.db.create_session(self.current_session_id)
+            self.db.log_system_event("INFO", f"Session started: {self.current_session_id}", "APDDetector")
+    
+    def _end_session(self):
+        """End database session"""
+        if self.current_session_id:
+            self.db.end_session(self.current_session_id)
+            self.db.log_system_event("INFO", f"Session ended: {self.current_session_id}", "APDDetector")
+            self.current_session_id = None
+    
+    def _log_violation_to_db(self, person_id: str, violation_type: str, confidence: float, bbox: Tuple[int, int, int, int]):
+        """Log violation to database"""
+        try:
+            self.db.log_violation(person_id, violation_type, confidence, bbox)
+            self.db.log_system_event("WARNING", f"Violation logged: {person_id} - {violation_type}", "APDDetector")
+        except Exception as e:
+            print(f"⚠️ Error logging violation to database: {e}")
+    
+    def stop_camera(self):
+        """Stop camera dan cleanup"""
+        super().stop_camera()
+        self._end_session()

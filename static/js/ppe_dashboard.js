@@ -89,10 +89,14 @@ class PPEDashboard {
         }
         
         // Export buttons
-        const btnExport = document.getElementById('export-violations');
-        if (btnExport) btnExport.addEventListener('click', () => { try{this.unlockAudio();}catch(_){} this.exportViolations(); });
+        const btnExportCsv = document.getElementById('export-csv');
+        if (btnExportCsv) btnExportCsv.addEventListener('click', () => { try{this.unlockAudio();}catch(_){} this.exportToCSV(); });
+        const btnExportExcel = document.getElementById('export-excel');
+        if (btnExportExcel) btnExportExcel.addEventListener('click', () => { try{this.unlockAudio();}catch(_){} this.exportToExcel(); });
+        const btnExportPdf = document.getElementById('export-pdf');
+        if (btnExportPdf) btnExportPdf.addEventListener('click', () => { try{this.unlockAudio();}catch(_){} this.exportToPDF(); });
         const btnReport = document.getElementById('generate-report');
-        if (btnReport) btnReport.addEventListener('click', () => { try{this.unlockAudio();}catch(_){} this.generateReport(); });
+        if (btnReport) btnReport.addEventListener('click', () => { try{this.unlockAudio();}catch(_){} this.generateStatisticsReport(); });
         const btnCleanup = document.getElementById('cleanup-data');
         if (btnCleanup) btnCleanup.addEventListener('click', () => { try{this.unlockAudio();}catch(_){} this.cleanupData(); });
         const btnSysInfo = document.getElementById('system-info');
@@ -113,6 +117,30 @@ class PPEDashboard {
                 });
             }
         } catch (_) {}
+
+        // Camera settings
+        const cameraTypeSelect = document.getElementById('camera-type');
+        const cameraSourceInput = document.getElementById('camera-source');
+        const applyCameraBtn = document.getElementById('apply-camera');
+        
+        if (cameraTypeSelect && cameraSourceInput && applyCameraBtn) {
+            // Update placeholder based on camera type
+            cameraTypeSelect.addEventListener('change', (e) => {
+                const type = e.target.value;
+                if (type === 'webcam') {
+                    cameraSourceInput.placeholder = '0, 1, 2... (index webcam)';
+                } else if (type === 'rtsp') {
+                    cameraSourceInput.placeholder = 'rtsp://username:password@ip:port/stream';
+                } else if (type === 'http') {
+                    cameraSourceInput.placeholder = 'http://ip:port/video';
+                }
+            });
+            
+            // Apply camera settings
+            applyCameraBtn.addEventListener('click', () => {
+                this.applyCameraSettings();
+            });
+        }
 
         // Global audio unlock on first user gesture
         const unlockOnce = () => { try { this.unlockAudio(); } catch (_) {} document.removeEventListener('click', unlockOnce, true); document.removeEventListener('touchstart', unlockOnce, true); };
@@ -761,18 +789,141 @@ class PPEDashboard {
     }
 
     // Export functions
-    async exportViolations() {
+    async exportToCSV() {
         try {
-            const response = await fetch('/api/history');
+            this.showLoading(document.getElementById('export-csv'));
+            window.open('/api/export/csv?limit=1000', '_blank');
+            this.showNotification('Export CSV berhasil dimulai!', 'success');
+        } catch (error) {
+            this.showNotification('Gagal export CSV: ' + error.message, 'danger');
+        } finally {
+            this.hideLoading(document.getElementById('export-csv'));
+        }
+    }
+
+    async exportToExcel() {
+        try {
+            this.showLoading(document.getElementById('export-excel'));
+            window.open('/api/export/excel?limit=1000', '_blank');
+            this.showNotification('Export Excel berhasil dimulai!', 'success');
+        } catch (error) {
+            this.showNotification('Gagal export Excel: ' + error.message, 'danger');
+        } finally {
+            this.hideLoading(document.getElementById('export-excel'));
+        }
+    }
+
+    async exportToPDF() {
+        try {
+            this.showLoading(document.getElementById('export-pdf'));
+            window.open('/api/export/pdf?limit=1000', '_blank');
+            this.showNotification('Export PDF berhasil dimulai!', 'success');
+        } catch (error) {
+            this.showNotification('Gagal export PDF: ' + error.message, 'danger');
+        } finally {
+            this.hideLoading(document.getElementById('export-pdf'));
+        }
+    }
+
+    async generateStatisticsReport() {
+        try {
+            this.showLoading(document.getElementById('generate-report'));
+            
+            const response = await fetch('/api/export/statistics?days=30');
             const data = await response.json();
             
             if (data.status === 'success') {
-                this.downloadCSV(data.history, 'ppe_violations.csv');
-                this.showNotification('Violations exported successfully!', 'success');
+                this.showStatisticsReport(data.report);
+                this.showNotification('Laporan statistik berhasil dibuat!', 'success');
+            } else {
+                throw new Error(data.message || 'Failed to generate statistics report');
             }
         } catch (error) {
-            this.showNotification('Failed to export violations: ' + error.message, 'danger');
+            this.showNotification('Gagal membuat laporan statistik: ' + error.message, 'danger');
+        } finally {
+            this.hideLoading(document.getElementById('generate-report'));
         }
+    }
+
+    showStatisticsReport(report) {
+        const reportWindow = window.open('', '_blank');
+        const reportContent = this.generateStatisticsReportHTML(report);
+        
+        reportWindow.document.write(reportContent);
+        reportWindow.document.close();
+        reportWindow.print();
+    }
+
+    generateStatisticsReportHTML(report) {
+        const generatedAt = new Date(report.generated_at).toLocaleString('id-ID');
+        const stats = report.violation_stats;
+        const summary = report.summary;
+        
+        let html = `
+            <!DOCTYPE html>
+            <html>
+            <head>
+                <title>Laporan Statistik APD - ${generatedAt}</title>
+                <style>
+                    body { font-family: Arial, sans-serif; margin: 20px; }
+                    .header { text-align: center; margin-bottom: 30px; }
+                    .summary { background: #f5f5f5; padding: 15px; margin-bottom: 20px; }
+                    .stats-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-bottom: 20px; }
+                    .stat-card { background: white; border: 1px solid #ddd; padding: 15px; border-radius: 5px; }
+                    .stat-value { font-size: 24px; font-weight: bold; color: #2c3e50; }
+                    .stat-label { color: #7f8c8d; margin-bottom: 5px; }
+                    table { width: 100%; border-collapse: collapse; margin-top: 20px; }
+                    th, td { border: 1px solid #ddd; padding: 8px; text-align: left; }
+                    th { background-color: #f2f2f2; }
+                </style>
+            </head>
+            <body>
+                <div class="header">
+                    <h1>Laporan Statistik APD</h1>
+                    <p>Dibuat: ${generatedAt}</p>
+                    <p>Periode: ${report.period_days} hari terakhir</p>
+                </div>
+                
+                <div class="summary">
+                    <h3>Ringkasan Utama</h3>
+                    <div class="stats-grid">
+                        <div class="stat-card">
+                            <div class="stat-label">Total Pelanggaran</div>
+                            <div class="stat-value">${stats.total_violations}</div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-label">Tingkat Kepatuhan</div>
+                            <div class="stat-value">${summary.compliance_rate}%</div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-label">Pelanggaran Terbanyak</div>
+                            <div class="stat-value">${summary.most_common_violation}</div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-label">Tren Pelanggaran</div>
+                            <div class="stat-value">${summary.violation_trend}</div>
+                        </div>
+                    </div>
+                </div>
+                
+                <div class="summary">
+                    <h3>Detail Pelanggaran</h3>
+                    <p>Tidak Pakai Helm: ${stats.helmet_violations}</p>
+                    <p>Tidak Pakai Rompi: ${stats.vest_violations}</p>
+                    <p>Tali Helm Tidak Terpasang: ${stats.strap_violations}</p>
+                </div>
+                
+                <div class="summary">
+                    <h3>Informasi Database</h3>
+                    <p>Path: ${report.database_info.database_path}</p>
+                    <p>Ukuran: ${report.database_info.database_size_mb} MB</p>
+                    <p>Total Tabel: ${report.database_info.total_tables}</p>
+                </div>
+            </body>
+            </html>
+        `;
+        
+        return html;
     }
 
     downloadCSV(data, filename) {
@@ -800,27 +951,117 @@ class PPEDashboard {
         ).join('\n');
     }
 
-    async generateReport() {
-            this.showNotification('Fitur pembuatan laporan segera hadir!', 'info');
-    }
 
     async cleanupData() {
         if (confirm('Anda yakin ingin membersihkan data lama? Tindakan ini tidak dapat dibatalkan.')) {
-            this.showNotification('Fitur pembersihan data segera hadir!', 'info');
+            try {
+                this.showLoading(document.getElementById('cleanup-data'));
+                
+                const response = await fetch('/api/cleanup', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ days_to_keep: 30 })
+                });
+                
+                const data = await response.json();
+                
+                if (data.status === 'success') {
+                    const result = data.result;
+                    this.showNotification(
+                        `Data lama berhasil dibersihkan! Violations: ${result.violations_deleted}, Logs: ${result.logs_deleted}, Stats: ${result.stats_deleted}`, 
+                        'success'
+                    );
+                } else {
+                    throw new Error(data.message || 'Failed to cleanup data');
+                }
+            } catch (error) {
+                this.showNotification('Gagal membersihkan data: ' + error.message, 'danger');
+            } finally {
+                this.hideLoading(document.getElementById('cleanup-data'));
+            }
         }
     }
 
-    showSystemInfo() {
-        const info = `
-            <strong>Informasi Sistem:</strong><br>
-            ID Sesi: ${this.sessionId}<br>
-            Waktu Menyala: ${this.elements.systemUptime.textContent}<br>
-            Frame Diproses: ${this.frameCount}<br>
-            Pelanggaran Terdeteksi: ${this.violationCount}<br>
-            Status Deteksi: ${this.isDetecting ? 'Aktif' : 'Nonaktif'}
-        `;
-        
-        this.showNotification(info, 'info');
+    async applyCameraSettings() {
+        try {
+            const cameraType = document.getElementById('camera-type').value;
+            const cameraSource = document.getElementById('camera-source').value;
+            
+            if (!cameraSource.trim()) {
+                this.showNotification('Masukkan sumber kamera!', 'warning');
+                return;
+            }
+            
+            this.showLoading(document.getElementById('apply-camera'));
+            
+            const response = await fetch('/api/set_camera', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    camera_type: cameraType,
+                    camera_source: cameraSource
+                })
+            });
+            
+            const data = await response.json();
+            
+            if (data.status === 'success') {
+                this.showNotification(`Camera berhasil diubah ke ${cameraType}: ${cameraSource}`, 'success');
+                // Refresh video feed
+                setTimeout(() => {
+                    this.elements.videoFeed.src = '/video_feed?t=' + Date.now();
+                }, 1000);
+            } else {
+                throw new Error(data.message || 'Failed to change camera');
+            }
+        } catch (error) {
+            this.showNotification('Gagal mengubah camera: ' + error.message, 'danger');
+        } finally {
+            this.hideLoading(document.getElementById('apply-camera'));
+        }
+    }
+
+    async showSystemInfo() {
+        try {
+            // Get database info
+            const dbResponse = await fetch('/api/database/info');
+            const dbData = await dbResponse.json();
+            
+            let dbInfo = '';
+            if (dbData.status === 'success') {
+                const info = dbData.info;
+                dbInfo = `
+                    <br><strong>Database Info:</strong><br>
+                    Path: ${info.database_path}<br>
+                    Size: ${info.database_size_mb} MB<br>
+                    Tables: ${info.total_tables}<br>
+                    Violations: ${info.table_counts.violations || 0}<br>
+                    Logs: ${info.table_counts.system_logs || 0}
+                `;
+            }
+            
+            const info = `
+                <strong>Informasi Sistem:</strong><br>
+                ID Sesi: ${this.sessionId}<br>
+                Waktu Menyala: ${this.elements.systemUptime.textContent}<br>
+                Frame Diproses: ${this.frameCount}<br>
+                Pelanggaran Terdeteksi: ${this.violationCount}<br>
+                Status Deteksi: ${this.isDetecting ? 'Aktif' : 'Nonaktif'}${dbInfo}
+            `;
+            
+            this.showNotification(info, 'info');
+        } catch (error) {
+            // Fallback to basic info
+            const info = `
+                <strong>Informasi Sistem:</strong><br>
+                ID Sesi: ${this.sessionId}<br>
+                Waktu Menyala: ${this.elements.systemUptime.textContent}<br>
+                Frame Diproses: ${this.frameCount}<br>
+                Pelanggaran Terdeteksi: ${this.violationCount}<br>
+                Status Deteksi: ${this.isDetecting ? 'Aktif' : 'Nonaktif'}
+            `;
+            this.showNotification(info, 'info');
+        }
     }
 }
 
