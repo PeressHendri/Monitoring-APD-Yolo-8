@@ -19,7 +19,6 @@ class APDDetector(BaseMonitor):
         super().__init__()
         self.model_path = model_path
         self.model = None
-        self.models: List[YOLO] = []
         self.inference_ms = 0
         self._load_model()
         # NMS settings
@@ -34,63 +33,37 @@ class APDDetector(BaseMonitor):
         self.current_session_id = None
     
     def _load_model(self):
-        """Load YOLO model untuk deteksi APD (mendukung ensemble)."""
+        """Load YOLO model tunggal untuk deteksi APD."""
         try:
-            active_paths = []
-            if isinstance(self.settings.get('active_model_path'), list):
-                active_paths = self.settings.get('active_model_path')
-            elif isinstance(self.settings.get('active_model_path'), str):
-                active_paths = [self.settings.get('active_model_path')]
+            active_path_cfg = self.settings.get('active_model_path')
+            if isinstance(active_path_cfg, (list, tuple)) and active_path_cfg:
+                model_path = active_path_cfg[0]
+            elif isinstance(active_path_cfg, str) and active_path_cfg.strip():
+                model_path = active_path_cfg
             else:
-                active_paths = [self.model_path]
+                model_path = self.model_path
 
-            use_ensemble = bool(self.settings.get('ensemble_enabled')) and len(active_paths) > 1
-
-            if use_ensemble:
-                print(f"🔄 Loading ensemble models: {len(active_paths)}")
-                self.models = []
-                for p in active_paths:
-                    try:
-                        print(f"  • loading {p}")
-                        m = YOLO(p)
-                        # Warmup
-                        dummy = np.zeros((640, 640, 3), dtype=np.uint8)
-                        _ = m(dummy, conf=0.1, verbose=False, device=self.device)
-                        self.models.append(m)
-                    except Exception as e:
-                        print(f"⚠️ Failed to load model {p}: {e}")
-                self.model = self.models[0] if self.models else None
-                print(f"✅ Ensemble loaded: {len(self.models)} model(s)")
-            else:
-                print(f"🔄 Loading APD model: {self.model_path}")
-                self.model = YOLO(active_paths[0])
-                dummy_frame = np.zeros((640, 640, 3), dtype=np.uint8)
-                _ = self.model(dummy_frame, conf=0.1, verbose=False, device=self.device)
-                self.models = [self.model]
-                print("✅ APD model loaded and warmed up")
+            print(f"🔄 Loading APD model: {model_path}")
+            self.model = YOLO(model_path)
+            # Warmup
+            dummy_frame = np.zeros((640, 640, 3), dtype=np.uint8)
+            _ = self.model(dummy_frame, conf=0.1, verbose=False, device=self.device)
+            print("✅ APD model loaded and warmed up")
         except Exception as e:
-            print(f"❌ Error loading model(s): {e}")
+            print(f"❌ Error loading model: {e}")
             self.model = None
-            self.models = []
     
     def _infer_results(self, frame: np.ndarray, conf_threshold: Optional[float] = None) -> List:
         """Jalankan inferensi YOLO"""
         if conf_threshold is None:
             conf_threshold = self.conf_threshold
         
-        if not self.models:
+        if not self.model:
             return []
         
         try:
-            # Jalankan di semua model dan gabungkan
-            all_results = []
-            for m in self.models:
-                try:
-                    res = m(frame, conf=conf_threshold, verbose=False, device=self.device)
-                    all_results.extend(res)
-                except Exception as e:
-                    print(f"⚠️ Inference error on a model: {e}")
-            return all_results
+            # Jalankan pada satu model
+            return self.model(frame, conf=conf_threshold, verbose=False, device=self.device) or []
         except Exception as e:
             print(f"⚠️ Inference error: {e}")
             return []
@@ -162,21 +135,20 @@ class APDDetector(BaseMonitor):
         strap_ok_count = 0
         strap_not_ok_count = 0
         
-        # Jalankan inferensi YOLO (semua model)
+        # Jalankan inferensi YOLO
         t0 = time.time()
         detection_conf_threshold = max(0.01, self.conf_threshold - 0.05)
         results = self._infer_results(frame, conf_threshold=detection_conf_threshold) or []
         t1 = time.time()
         self.inference_ms = (t1 - t0) * 1000.0
         
-        # Kumpulkan deteksi mentah dari semua model
+        # Kumpulkan deteksi mentah
         raw_dets: List[Dict] = []
         for r in results:
             try:
                 names_map = getattr(r, 'names', None)
                 if names_map is None:
-                    # fallback ke model pertama jika ada
-                    names_map = self.models[0].names if (hasattr(self, 'models') and self.models) else getattr(self.model, 'names', {})
+                    names_map = getattr(self.model, 'names', {})
             except Exception:
                 names_map = getattr(self.model, 'names', {})
             # Pastikan ada boxes
