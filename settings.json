@@ -1,17 +1,25 @@
 {
   "camera_source": 0,
-  "conf_threshold": 0.2,
+  "camera_type": "webcam",
+  "rtsp_url": "rtsp://username:password@ip_address:port/stream_path",
+  "http_url": "http://ip_address:port/video",
+  "conf_threshold": 0.3,
   "alarm_enabled": true,
   "host": "0.0.0.0",
   "port": 5000,
-  "model_path": "runs/train/chinstrap_v9i/weights/best.pt",
-  "device": "cpu",
-  "show_frames_on_monitor": false,
+  "model_path": "C:\\Users\\peres\\Downloads\\Monitoring-APD-Yolo-8\\runs\\train\\apd_detection_combined3\\weights\\best.pt",
+  "device": "cuda",
+  "show_frames_on_monitor": true,
   "models": [
-    "runs/train/chinstrap_v9i/weights/best.pt",
-    "runs/train/apd_strap_finetuned/weights/best.pt",
-    "runs/train/apd_detection_combined3/weights/best.pt"
+    "C:\\Users\\peres\\Downloads\\Monitoring-APD-Yolo-8\\runs\\train\\apd_detection_combined3\\weights\\best.pt"
   ],
-  "active_model_path": "runs/train/chinstrap_v9i/weights/best.pt",
-  "ensemble_enabled": true
+  "active_model_path": "C:\\Users\\peres\\Downloads\\Monitoring-APD-Yolo-8\\runs\\train\\apd_detection_combined3\\weights\\best.pt",
+  "ensemble_enabled": false,
+  "helmet_conf_threshold": 0.25,
+  "vest_conf_threshold": 0.15,
+  "strip_conf_threshold": 0.10,
+  "filter_other_objects": true,
+  "nms_iou_threshold": 0.45,
+  "nms_class_aware": false,
+  "nms_violation_bonus": 0.05
 }

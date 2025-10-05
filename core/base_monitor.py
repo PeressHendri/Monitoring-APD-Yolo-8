@@ -1,0 +1,417 @@
+import cv2
+import numpy as np
+import time
+import json
+import os
+import threading
+import platform
+from abc import ABC, abstractmethod
+from typing import Dict, List, Tuple, Optional, Any
+
+
+class BaseMonitor(ABC):
+    """Base class untuk semua monitor APD"""
+    
+    def __init__(self, config_path: str = "settings.json"):
+        """Initialize base monitor dengan konfigurasi"""
+        self.config_path = config_path
+        self.settings = self._load_settings()
+        self.is_running = False
+        self.camera = None
+        self.fps = 0
+        self.last_frame_time = 0
+        
+        # Model dan deteksi
+        self.model = None
+        self.conf_threshold = self.settings.get('conf_threshold', 0.3)
+        self.device = self.settings.get('device', 'cpu')
+        
+        # Statistik deteksi
+        self.current_helmet_count = 0
+        self.current_no_helmet_count = 0
+        self.current_vest_count = 0
+        self.current_no_vest_count = 0
+        self.current_strap_ok_count = 0
+        self.current_strap_not_ok_count = 0
+        
+        # Tracking
+        self.tracked_persons = {}
+        self.person_counter = 0
+        self.tracking_threshold = 100
+        self.stable_threshold = 3
+        # Lock untuk state bersama agar thread-safe saat diakses dari beberapa thread (stream/API)
+        self._state_lock = threading.Lock()
+        
+        # Filter objek
+        self.filter_other_objects = self.settings.get('filter_other_objects', True)
+        # Allowed classes for APD detection (normalized to lowercase) with common variants
+        self.allowed_classes = [
+            'Helmet', 'helmet',
+            'No_Helmet', 'No Helmet', 'no_helmet', 'no helmet', 'no-helmet', 'no_helm',
+            'Vest', 'vest',
+            'No_Vest', 'No Vest', 'no_vest', 'no vest', 'no-vest',
+            'good', 'bad-loose', 'bad_loose', 'bad-buckle', 'bad_buckle'
+        ]
+        self.allowed_classes_lower = {c.lower() for c in self.allowed_classes}
+        self.helmet_conf_threshold = self.settings.get('helmet_conf_threshold', 0.15)
+        self.vest_conf_threshold = self.settings.get('vest_conf_threshold', 0.15)
+        self.strip_conf_threshold = self.settings.get('strip_conf_threshold', 0.10)
+        
+        # Alarm/violation state
+        self.last_violation_ts = 0.0
+        self.last_global_alarm_ts = 0.0
+        self.alarm_enabled = bool(self.settings.get('alarm_enabled', True))
+        self.alarm_cooldown = float(self.settings.get('alarm_cooldown', 3.0))
+        self._alarm_init_done = False
+        self._alarm_lock = threading.Lock()
+        self._alarm_sound = None
+        self._alarm_channel = None
+
+    def save_settings(self) -> None:
+        """Simpan settings ke file konfigurasi dengan aman."""
+        try:
+            with open(self.config_path, 'w') as f:
+                json.dump(self.settings, f, indent=2)
+        except Exception as e:
+            print(f"⚠️ Gagal menyimpan settings: {e}")
+
+    def _ensure_alarm_init(self) -> None:
+        if self._alarm_init_done:
+            return
+        try:
+            import pygame
+            # Inisialisasi mixer yang lebih kompatibel di Windows
+            try:
+                pygame.mixer.init(frequency=44100, size=-16, channels=2)
+            except Exception:
+                pygame.mixer.init()
+            self._alarm_init_done = True
+            # Preload sound agar tidak menggunakan mixer.music (lebih andal di Windows)
+            alarm_path = os.path.abspath(os.path.join('static', 'alarm.wav'))
+            if os.path.exists(alarm_path):
+                try:
+                    self._alarm_sound = pygame.mixer.Sound(alarm_path)
+                    try:
+                        self._alarm_sound.set_volume(1.0)
+                    except Exception:
+                        pass
+                except Exception as e:
+                    print(f"⚠️ Gagal memuat alarm.wav ke Sound: {e}")
+        except Exception as e:
+            print(f"⚠️ Gagal inisialisasi audio (pygame): {e}")
+
+    def play_alarm_3_seconds(self) -> None:
+        """Putar alarm.wav selama ~3 detik non-blocking di server side."""
+        try:
+            self._ensure_alarm_init()
+            alarm_path = os.path.abspath(os.path.join('static', 'alarm.wav'))
+            if not os.path.exists(alarm_path):
+                print(f"⚠️ File alarm tidak ditemukan: {alarm_path}")
+                return
+            # Coba gunakan pygame.mixer.Sound lebih stabil daripada mixer.music
+            played = False
+            try:
+                import pygame
+                if self._alarm_sound is None:
+                    self._alarm_sound = pygame.mixer.Sound(alarm_path)
+                with self._alarm_lock:
+                    # Jangan tumpuk alarm jika masih berbunyi
+                    if self._alarm_channel and self._alarm_channel.get_busy():
+                        return
+                    self._alarm_channel = self._alarm_sound.play()
+                played = True
+                # Stop otomatis setelah 3 detik
+                def _stop():
+                    try:
+                        with self._alarm_lock:
+                            if self._alarm_channel:
+                                self._alarm_channel.stop()
+                    except Exception:
+                        pass
+                t = threading.Timer(3.0, _stop)
+                t.daemon = True
+                t.start()
+            except Exception as e:
+                print(f"⚠️ pygame Sound play gagal: {e}")
+
+            if not played and os.name == 'nt':
+                # Fallback Windows built-in async sound
+                try:
+                    import winsound
+                    # Hentikan yang sebelumnya jika ada
+                    try:
+                        winsound.PlaySound(None, winsound.SND_PURGE)
+                    except Exception:
+                        pass
+                    winsound.PlaySound(alarm_path, winsound.SND_FILENAME | winsound.SND_ASYNC)
+                    # Stop setelah 3 detik dengan mengirim None
+                    def _stop_ws():
+                        try:
+                            winsound.PlaySound(None, winsound.SND_PURGE)
+                        except Exception:
+                            pass
+                    t = threading.Timer(3.0, _stop_ws)
+                    t.daemon = True
+                    t.start()
+                    played = True
+                except Exception as e:
+                    print(f"⚠️ winsound fallback gagal: {e}")
+        except Exception as e:
+            print(f"⚠️ Gagal memutar alarm: {e}")
+    
+    def _load_settings(self) -> Dict[str, Any]:
+        """Load settings dari file konfigurasi"""
+        try:
+            with open(self.config_path, 'r') as f:
+                return json.load(f)
+        except FileNotFoundError:
+            print(f"⚠️ Settings file {self.config_path} not found, using defaults")
+            return {}
+        except json.JSONDecodeError as e:
+            print(f"⚠️ Error parsing settings file: {e}")
+            return {}
+    
+    def start_camera(self, camera_source: str = None) -> bool:
+        """Start camera dengan error handling dan fallback"""
+        try:
+            cv2.setLogLevel(0)  # Suppress OpenCV warnings
+            
+            # Gunakan camera_source dari settings atau parameter
+            if camera_source is None:
+                camera_type = self.settings.get('camera_type', 'webcam')
+                if camera_type == 'rtsp':
+                    camera_source = self.settings.get('rtsp_url', 0)
+                elif camera_type == 'http':
+                    camera_source = self.settings.get('http_url', 0)
+                else:
+                    camera_source = self.settings.get('camera_source', 0)
+            
+            print(f"🔄 Mencoba koneksi ke: {camera_source}")
+            
+            # Coba camera source (bisa index atau RTSP/HTTP URL)
+            if isinstance(camera_source, str) and camera_source.startswith(('rtsp://', 'http://', 'https://')):
+                # RTSP/HTTP stream
+                self.camera = cv2.VideoCapture(camera_source)
+                # Set buffer size untuk RTSP (mengurangi delay)
+                self.camera.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+            else:
+                # Camera index (webcam)
+                self.camera = cv2.VideoCapture(int(camera_source))
+            
+            if not self.camera.isOpened():
+                print(f"❌ Camera source {camera_source} tidak dapat dibuka, mencoba fallback...")
+                
+                # Jika RTSP gagal, coba webcam fallback
+                if isinstance(camera_source, str) and camera_source.startswith(('rtsp://', 'http://', 'https://')):
+                    print("🔄 RTSP gagal, mencoba webcam...")
+                    for i in range(6):
+                        self.camera = cv2.VideoCapture(i)
+                        if self.camera.isOpened():
+                            print(f"✅ Webcam {i} berhasil dibuka sebagai fallback")
+                            break
+                
+                if not self.camera.isOpened():
+                    print("❌ Tidak ada camera yang tersedia, menggunakan video demo...")
+                    # Fallback ke video demo atau frame kosong
+                    self.camera = None
+                    self.is_running = True
+                    return True
+            
+            # Test camera dengan beberapa frame
+            if self.camera:
+                for _ in range(5):
+                    ret, frame = self.camera.read()
+                    if ret and frame is not None and frame.size > 0:
+                        break
+                    time.sleep(0.1)
+                else:
+                    print("❌ Camera tidak menghasilkan frame yang valid, menggunakan mode demo...")
+                    self.camera = None
+                    self.is_running = True
+                    return True
+            
+            print(f"✅ Camera source {camera_source} berhasil diinisialisasi")
+            self.is_running = True
+            return True
+            
+        except Exception as e:
+            print(f"❌ Error starting camera: {e}")
+            print("Menggunakan mode demo tanpa camera...")
+            self.camera = None
+            self.is_running = True
+            return True
+    
+    def stop_camera(self):
+        """Stop camera dan cleanup"""
+        if self.camera:
+            self.camera.release()
+            self.camera = None
+        self.is_running = False
+        print("📹 Kamera dihentikan")
+    
+    def get_frame(self) -> Optional[np.ndarray]:
+        """Get frame dari camera dengan auto-restart dan mode demo"""
+        if not self.is_running:
+            return None
+        
+        # Mode demo jika tidak ada camera
+        if not self.camera:
+            return self._generate_demo_frame()
+        
+        try:
+            ret, frame = self.camera.read()
+            if not ret or frame is None or frame.size == 0:
+                print("⚠️ Camera error, attempting restart...")
+                self.stop_camera()
+                time.sleep(1)
+                if self.start_camera():
+                    ret, frame = self.camera.read()
+                    if not ret or frame is None or frame.size == 0:
+                        return self._generate_demo_frame()
+                else:
+                    return self._generate_demo_frame()
+            
+            return frame
+            
+        except Exception as e:
+            print(f"⚠️ Error getting frame: {e}")
+            return self._generate_demo_frame()
+    
+    def _generate_demo_frame(self) -> np.ndarray:
+        """Generate demo frame untuk testing tanpa camera"""
+        # Buat frame demo 640x480 dengan teks
+        frame = np.zeros((480, 640, 3), dtype=np.uint8)
+        
+        # Background gradient
+        for i in range(480):
+            color = int(50 + (i / 480) * 100)
+            frame[i, :] = [color, color, color]
+        
+        # Text overlay
+        cv2.putText(frame, "APD MONITORING SYSTEM", (50, 100), 
+                   cv2.FONT_HERSHEY_SIMPLEX, 1.5, (0, 255, 255), 3)
+        cv2.putText(frame, "DEMO MODE - NO CAMERA", (100, 150), 
+                   cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
+        cv2.putText(frame, "System Ready for Detection", (120, 200), 
+                   cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 2)
+        
+        # Status box
+        cv2.rectangle(frame, (50, 250), (590, 400), (100, 100, 100), 2)
+        cv2.putText(frame, "Status: Monitoring Active", (70, 280), 
+                   cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 0), 2)
+        cv2.putText(frame, "Detection: Ready", (70, 310), 
+                   cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 0), 2)
+        cv2.putText(frame, "Camera: Demo Mode", (70, 340), 
+                   cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 0), 2)
+        cv2.putText(frame, "Connect camera for live detection", (70, 370), 
+                   cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2)
+        
+        return frame
+    
+    def calculate_fps(self):
+        """Hitung FPS berdasarkan waktu antar frame"""
+        current_time = time.time()
+        if self.last_frame_time > 0:
+            time_diff = current_time - self.last_frame_time
+            if time_diff > 0:
+                self.fps = 1.0 / time_diff
+        self.last_frame_time = current_time
+    
+    def filter_unwanted_objects(self, class_name: str, confidence: float) -> Tuple[bool, float]:
+        """Filter objek yang tidak diinginkan"""
+        if not self.filter_other_objects:
+            return True, confidence
+        
+        # Hanya izinkan class yang relevan dengan APD (case-insensitive, keyword fallback)
+        class_name_l = class_name.lower()
+        keywords_ok = any(k in class_name_l for k in ['helmet', 'vest', 'good', 'bad', 'buckle', 'loose'])
+        if class_name_l not in self.allowed_classes_lower and not keywords_ok:
+            print(f"🚫 FILTERED: {class_name} (not in allowed classes)")
+            return False, confidence
+        
+        # Apply confidence thresholds for different APD types
+        if 'helmet' in class_name.lower() or 'vest' in class_name.lower():
+            if confidence < self.helmet_conf_threshold:
+                print(f"🚫 APD FILTERED: {class_name} confidence {confidence:.3f} below threshold {self.helmet_conf_threshold}")
+                return False, confidence
+        elif 'good' in class_name.lower() or 'bad' in class_name.lower() or 'loose' in class_name.lower() or 'buckle' in class_name.lower():
+            if confidence < self.strip_conf_threshold:
+                print(f"🚫 STRIP FILTERED: {class_name} confidence {confidence:.3f} below threshold {self.strip_conf_threshold}")
+                return False, confidence
+        
+        return True, confidence
+    
+    def _calculate_iou(self, box1: Tuple, box2: Tuple) -> float:
+        """Hitung Intersection over Union untuk dua bounding box"""
+        x1_1, y1_1, x2_1, y2_1 = box1
+        x1_2, y1_2, x2_2, y2_2 = box2
+        
+        # Hitung intersection
+        x1_i = max(x1_1, x1_2)
+        y1_i = max(y1_1, y1_2)
+        x2_i = min(x2_1, x2_2)
+        y2_i = min(y2_1, y2_2)
+        
+        if x2_i <= x1_i or y2_i <= y1_i:
+            return 0.0
+        
+        intersection = (x2_i - x1_i) * (y2_i - y1_i)
+        
+        # Hitung union
+        area1 = (x2_1 - x1_1) * (y2_1 - y1_1)
+        area2 = (x2_2 - x1_2) * (y2_2 - y1_2)
+        union = area1 + area2 - intersection
+        
+        return intersection / union if union > 0 else 0.0
+    
+    def find_closest_person(self, bbox: Tuple) -> Optional[str]:
+        """Cari orang terdekat berdasarkan bounding box dengan IoU"""
+        best_iou = 0
+        closest_person_id = None
+        
+        with self._state_lock:
+            for person_id, person_data in self.tracked_persons.items():
+                tracked_bbox = person_data['bbox']
+                iou = self._calculate_iou(bbox, tracked_bbox)
+                
+                if iou > best_iou and iou > 0.3:  # Minimal IoU 0.3 untuk dianggap sama
+                    best_iou = iou
+                    closest_person_id = person_id
+        
+        return closest_person_id
+    
+    def create_new_person(self, bbox: Tuple) -> str:
+        """Buat person ID baru dengan bounding box"""
+        with self._state_lock:
+            self.person_counter += 1
+            person_id = f"Person_{self.person_counter}"
+            self.tracked_persons[person_id] = {
+                'bbox': bbox,
+                'last_seen': time.time(),
+                'violations': set(),
+                'stable_count': 1
+            }
+            return person_id
+    
+    def cleanup_old_persons(self):
+        """Hapus person yang sudah lama tidak terlihat"""
+        current_time = time.time()
+        persons_to_remove = []
+        with self._state_lock:
+            for person_id, person_data in list(self.tracked_persons.items()):
+                if current_time - person_data['last_seen'] > 10:  # 10 detik timeout
+                    persons_to_remove.append(person_id)
+            for person_id in persons_to_remove:
+                del self.tracked_persons[person_id]
+        for person_id in persons_to_remove:
+            print(f"🧹 Cleaned up old person: {person_id}")
+    
+    @abstractmethod
+    def process_frame(self, frame: np.ndarray) -> Tuple[np.ndarray, List[Dict]]:
+        """Process frame untuk deteksi - harus diimplementasikan oleh subclass"""
+        pass
+    
+    @abstractmethod
+    def get_status(self) -> Dict[str, Any]:
+        """Get status monitor - harus diimplementasikan oleh subclass"""
+        pass

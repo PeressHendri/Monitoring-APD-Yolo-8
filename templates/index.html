@@ -13,33 +13,28 @@
     <link href="/static/css/ppe_style.css" rel="stylesheet" />
   </head>
   <body>
-    <nav class="navbar navbar-expand-lg navbar-dark bg-primary">
-      <div class="container-fluid">
-        <a class="navbar-brand" href="#">
-          <i class="fas fa-hard-hat me-2"></i>
-          System Monitoring APD
+    <nav class="navbar navbar-expand-lg navbar-light py-0" style="background:#ffffff;">
+      <div class="container-fluid px-2">
+         <a class="navbar-brand d-flex align-items-center ms-2" href="#">
+           <img src="/static/logo_pelindo.png" alt="Pelindo" style="height:26px; width:auto; margin-right:8px; border-radius: 5%;">
+          <span style="color:#0d6efd;">System Monitoring APD</span>
         </a>
         <div class="navbar-nav ms-auto">
           <span class="navbar-text" id="system-status">
-            <i class="fas fa-circle text-success me-1"></i>
-            System Online
+            <i class="fas fa-circle me-1"></i>
+            Sistem Online
           </span>
         </div>
       </div>
     </nav>
 
-    <div class="container-fluid mt-4">
+    <div class="container-fluid mt-0">
       <div class="row mb-4">
-        <div class="col-md-8">
-          <div class="card">
-            <div class="card-header">
-              <h5 class="mb-0">
-                <i class="fas fa-video me-2"></i>
-                Real-time Detection
-              </h5>
-            </div>
-            <div class="card-body">
-              <div class="video-container">
+        <div class="col-md-9">
+          <div class="card video-card">
+            <div class="card-header d-none"></div>
+            <div class="card-body video-body p-0">
+              <div class="video-container plain">
                 <div id="video-loading" class="video-loading" style="display: none;">
                   <div class="spinner"></div>
                   <div class="loading-text">Menghubungkan ke kamera...</div>
@@ -57,39 +52,73 @@
                   <p class="text-muted">Kamera tidak tersedia</p>
                 </div>
               </div>
-              <div class="mt-3">
+              <div class="mt-3 d-flex align-items-center gap-2">
                 <button id="start-detection" class="btn btn-success me-2">
                   <i class="fas fa-play me-1"></i>
-                  Start Detection
+                  Mulai Deteksi
                 </button>
                 <button
                   id="stop-detection"
                   class="btn btn-danger me-2"
                   disabled>
                   <i class="fas fa-stop me-1"></i>
-                  Stop Detection
+                  Hentikan Deteksi
                 </button>
                 <button id="capture-image" class="btn btn-info me-2" disabled>
                   <i class="fas fa-camera me-1"></i>
-                  Capture
+                  Tangkap Gambar
                 </button>
                 <button id="refresh-stats" class="btn btn-outline-primary me-2">
                   <i class="fas fa-sync-alt me-1"></i>
-                  Refresh
+                  Segarkan
                 </button>
-                <button id="test-camera" class="btn btn-outline-info me-2">
+                <button id="test-camera" class="btn btn-outline-primary">
                   <i class="fas fa-video me-1"></i>
-                  Test Camera
+                  Uji Kamera
                 </button>
-                <a href="/violation_dashboard" class="btn btn-outline-warning">
-                  <i class="fas fa-exclamation-triangle me-1"></i>
-                  Violation Monitor
-                </a>
+                <button id="test-alarm" class="btn btn-outline-warning">
+                  <i class="fas fa-bell me-1"></i>
+                  Tes Alarm
+                </button>
+              </div>
+              
+              <!-- Camera Settings -->
+              <div class="mt-3">
+                <div class="row">
+                  <div class="col-md-4">
+                    <label for="camera-type" class="form-label">
+                      <i class="fas fa-cog me-1"></i>
+                      Tipe Kamera
+                    </label>
+                    <select class="form-select" id="camera-type">
+                      <option value="webcam">Webcam</option>
+                      <option value="rtsp">RTSP (CCTV)</option>
+                      <option value="http">HTTP Stream</option>
+                    </select>
+                  </div>
+                  <div class="col-md-8">
+                    <label for="camera-source" class="form-label">
+                      <i class="fas fa-link me-1"></i>
+                      Sumber Kamera
+                    </label>
+                    <div class="input-group">
+                      <input type="text" class="form-control" id="camera-source" 
+                             placeholder="0 untuk webcam, atau URL untuk RTSP/HTTP">
+                      <button class="btn btn-outline-primary" id="apply-camera">
+                        <i class="fas fa-check me-1"></i>
+                        Terapkan
+                      </button>
+                    </div>
+                    <small class="text-muted">
+                      Webcam: 0, 1, 2... | RTSP: rtsp://user:pass@ip:port/stream | HTTP: http://ip:port/video
+                    </small>
+                  </div>
+                </div>
               </div>
               <div class="mt-3">
                 <label for="confidence-slider" class="form-label">
                   <i class="fas fa-sliders-h me-1"></i>
-                  Confidence Threshold: <span id="confidence-value">0.1</span>
+                  Ambang Kepercayaan: <span id="confidence-value">0.1</span>
                 </label>
                 <input
                   type="range"
@@ -106,12 +135,12 @@
             </div>
           </div>
         </div>
-        <div class="col-md-4">
+        <div class="col-md-3">
           <div class="card">
             <div class="card-header">
               <h5 class="mb-0">
                 <i class="fas fa-chart-line me-2"></i>
-                Detection Stats
+                Statistik Deteksi
               </h5>
             </div>
             <div class="card-body">
@@ -123,7 +152,7 @@
                       <i class="fas fa-exclamation-triangle text-danger"></i>
                     </div>
                     <div class="mini-stat-content">
-                      <div class="mini-stat-label">Total Violations</div>
+                      <div class="mini-stat-label">Total Pelanggaran</div>
                       <div class="mini-stat-value" id="total-violations">0</div>
                     </div>
                   </div>
@@ -133,8 +162,8 @@
                     <div class="mini-stat-icon">
                       <i class="fas fa-calendar-day text-warning"></i>
                     </div>
-                    <div class="mini-stat-content">
-                      <div class="mini-stat-label">Today's Violations</div>
+                  <div class="mini-stat-content">
+                      <div class="mini-stat-label">Pelanggaran Hari Ini</div>
                       <div class="mini-stat-value" id="today-violations">0</div>
                     </div>
                   </div>
@@ -147,7 +176,7 @@
                       <i class="fas fa-video text-info"></i>
                     </div>
                     <div class="mini-stat-content">
-                      <div class="mini-stat-label">Active Sessions</div>
+                      <div class="mini-stat-label">Sesi Aktif</div>
                       <div class="mini-stat-value" id="active-sessions">0</div>
                     </div>
                   </div>
@@ -157,8 +186,8 @@
                     <div class="mini-stat-icon">
                       <i class="fas fa-check-circle text-success"></i>
                     </div>
-                    <div class="mini-stat-content">
-                      <div class="mini-stat-label">Compliance Rate</div>
+                  <div class="mini-stat-content">
+                      <div class="mini-stat-label">Tingkat Kepatuhan</div>
                       <div class="mini-stat-value" id="complianceRate">
                         100%
                       </div>
@@ -175,131 +204,85 @@
                 <span class="stat-value" id="session-id">-</span>
               </div>
               <div class="stat-item">
-                <span class="stat-label">System Uptime:</span>
+                <span class="stat-label">Waktu Menyala Sistem:</span>
                 <span class="stat-value" id="system-uptime">00:00:00</span>
               </div>
-              <div class="stat-item">
-                <span class="stat-label">Frames Processed:</span>
-                <span class="stat-value" id="frame-count">0</span>
-              </div>
-              <div class="stat-item">
-                <span class="stat-label">Violations Detected:</span>
-                <span class="stat-value text-danger" id="violations-detected"
-                  >0</span
-                >
-              </div>
-              <div class="stat-item">
-                <span class="stat-label">FPS:</span>
-                <span class="stat-value" id="fps">0</span>
-              </div>
+              
               <div class="stat-item">
                 <span class="stat-label">Status:</span>
                 <span class="stat-value" id="detection-status">
-                  <span class="badge bg-secondary">Inactive</span>
+                  <span class="badge bg-secondary">Nonaktif</span>
                 </span>
               </div>
               <div class="stat-item">
-                <span class="stat-label">Helmets:</span>
+                <span class="stat-label">Helm:</span>
                 <span class="stat-value text-success" id="helmet-count">0</span>
               </div>
               <div class="stat-item">
-                <span class="stat-label">Safety Vests:</span>
+                <span class="stat-label">Rompi Keselamatan:</span>
                 <span class="stat-value text-info" id="vest-count">0</span>
               </div>
               <div class="stat-item">
-                <span class="stat-label">No Helmets:</span>
+                <span class="stat-label">Tidak Pakai Helm:</span>
                 <span class="stat-value text-danger" id="no-helmet-count"
                   >0</span
                 >
               </div>
               <div class="stat-item">
-                <span class="stat-label">No Vests:</span>
+                <span class="stat-label">Tidak Pakai Rompi:</span>
                 <span class="stat-value text-warning" id="no-vest-count"
                   >0</span
                 >
               </div>
-              <div class="stat-item">
-                <span class="stat-label">Total PPE Items:</span>
-                <span class="stat-value text-success" id="total-ppe-items"
-                  >0</span
-                >
-              </div>
-              <div class="stat-item">
-                <span class="stat-label">Current Violations:</span>
-                <span
-                  class="stat-value text-danger"
-                  id="total-violations-current"
-                  >0</span
-                >
-              </div>
-              <div class="stat-item">
-                <span class="stat-label">Helmet Compliance:</span>
-                <span class="stat-value text-info" id="helmet-compliance-rate"
-                  >100%</span
-                >
-              </div>
-              <div class="stat-item">
-                <span class="stat-label">Vest Compliance:</span>
-                <span class="stat-value text-info" id="vest-compliance-rate"
-                  >100%</span
-                >
-              </div>
+              
             </div>
           </div>
         </div>
       </div>
 
-      <!-- Violations and Analytics Row -->
-      <div class="row">
+      <!-- Informasi Jaringan & Klien Terhubung -->
+      <div class="row mt-3">
         <div class="col-md-6">
           <div class="card">
-            <div
-              class="card-header d-flex justify-content-between align-items-center">
+            <div class="card-header">
               <h5 class="mb-0">
-                <i class="fas fa-exclamation-triangle me-2"></i>
-                Recent Violations
+                <i class="fas fa-server me-2"></i>
+                Informasi Jaringan
               </h5>
-              <button
-                class="btn btn-sm btn-outline-primary"
-                id="refresh-violations">
-                <i class="fas fa-sync-alt"></i>
-              </button>
             </div>
             <div class="card-body">
-              <div id="violations-list" class="violations-list">
-                <div class="text-center text-muted py-4">
-                  <i class="fas fa-inbox fa-2x mb-2"></i>
-                  <p>No violations detected yet</p>
+              <div class="row">
+                <div class="col-6">
+                  <p><strong>IP Server:</strong> <span id="server-ip">-</span></p>
+                  <p><strong>Nama Server:</strong> <span id="server-name">APD Server</span></p>
+                  <p><strong>Port:</strong> <span id="server-port">5000</span></p>
                 </div>
-              </div>
-              <div class="mt-3">
-                <small class="text-muted">
-                  <i class="fas fa-info-circle me-1"></i>
-                  Maximum 2 violations per person: No Helmet and/or No Safety
-                  Vest
-                </small>
+                <div class="col-6">
+                  <p><strong>Uptime:</strong> <span id="server-uptime">00:00:00</span></p>
+                  <p><strong>Versi:</strong> <span id="server-version">-</span></p>
+                  <p><strong>Status:</strong> <span id="server-status"><span class="badge bg-secondary">Unknown</span></span></p>
+                </div>
               </div>
             </div>
           </div>
         </div>
         <div class="col-md-6">
           <div class="card">
-            <div class="card-header">
+            <div class="card-header d-flex justify-content-between align-items-center">
               <h5 class="mb-0">
-                <i class="fas fa-chart-pie me-2"></i>
-                Violation Types
+                <i class="fas fa-users me-2"></i>
+                Klien Terhubung
               </h5>
+              <button class="btn btn-sm btn-outline-primary" id="refresh-clients">
+                <i class="fas fa-sync-alt"></i>
+              </button>
             </div>
             <div class="card-body">
-              <div id="violation-chart-container">
-                <canvas id="violation-chart" width="400" height="200"></canvas>
-              </div>
-              <div
-                id="no-violation-data"
-                class="text-center text-muted py-4"
-                style="display: none">
-                <i class="fas fa-chart-pie fa-2x mb-2"></i>
-                <p>No violation data available</p>
+              <div id="clients-list">
+                <div class="text-center text-muted py-4">
+                  <i class="fas fa-users fa-2x mb-2"></i>
+                  <p>Tidak ada klien yang terhubung</p>
+                </div>
               </div>
             </div>
           </div>
@@ -319,27 +302,44 @@
             <div class="card-body">
               <div class="row">
                 <div class="col-md-6">
+                  <div class="btn-group me-2" role="group">
+                    <button
+                      class="btn btn-outline-primary"
+                      id="export-csv"
+                      title="Export to CSV">
+                      <i class="fas fa-file-csv me-1"></i>
+                      CSV
+                    </button>
+                    <button
+                      class="btn btn-outline-success"
+                      id="export-excel"
+                      title="Export to Excel">
+                      <i class="fas fa-file-excel me-1"></i>
+                      Excel
+                    </button>
+                    <button
+                      class="btn btn-outline-danger"
+                      id="export-pdf"
+                      title="Export to PDF">
+                      <i class="fas fa-file-pdf me-1"></i>
+                      PDF
+                    </button>
+                  </div>
                   <button
-                    class="btn btn-outline-success me-2"
-                    id="export-violations">
-                    <i class="fas fa-file-csv me-1"></i>
-                    Export Violations CSV
-                  </button>
-                  <button
-                    class="btn btn-outline-info me-2"
+                    class="btn btn-outline-primary me-2"
                     id="generate-report">
-                    <i class="fas fa-file-pdf me-1"></i>
-                    Generate Report
+                    <i class="fas fa-chart-bar me-1"></i>
+                    Statistics Report
                   </button>
                 </div>
                 <div class="col-md-6 text-end">
                   <button
-                    class="btn btn-outline-warning me-2"
+                    class="btn btn-outline-primary me-2"
                     id="cleanup-data">
                     <i class="fas fa-broom me-1"></i>
                     Cleanup Old Data
                   </button>
-                  <button class="btn btn-outline-secondary" id="system-info">
+                  <button class="btn btn-outline-primary" id="system-info">
                     <i class="fas fa-info-circle me-1"></i>
                     System Info
                   </button>
@@ -356,7 +356,7 @@
       <div class="modal-dialog modal-lg">
         <div class="modal-content">
           <div class="modal-header">
-            <h5 class="modal-title">Captured Image</h5>
+            <h5 class="modal-title">Gambar Tertangkap</h5>
             <button
               type="button"
               class="btn-close"
@@ -374,10 +374,10 @@
               type="button"
               class="btn btn-secondary"
               data-bs-dismiss="modal">
-              Close
+              Tutup
             </button>
             <button type="button" class="btn btn-primary" id="download-image">
-              Download
+              Unduh
             </button>
           </div>
         </div>
@@ -387,5 +387,7 @@
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/js/bootstrap.bundle.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <script src="/static/js/ppe_dashboard.js"></script>
+    <!-- Notifications container -->
+    <div id="notifications" aria-live="polite" aria-atomic="true"></div>
   </body>
 </html>
