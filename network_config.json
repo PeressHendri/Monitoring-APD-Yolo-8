@@ -9,7 +9,7 @@
     "max_connections": 50
   },
   "security": {
-    "enable_auth": false,
+    "enable_auth": true,
     "allowed_ips": [],
     "blocked_ips": [],
     "rate_limit": {
@@ -19,7 +19,7 @@
   },
   "network_info": {
     "server_name": "APD Monitoring Server",
-    "version": "1.0.0",
+    "version": "1.3.0",
     "description": "Real-time APD (Alat Pelindung Diri) monitoring system with YOLO detection",
     "features": [
       "Real-time video streaming",
