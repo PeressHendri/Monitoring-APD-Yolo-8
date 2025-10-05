@@ -10,7 +10,11 @@ from .database import APDDatabase
 class APDDetector(BaseMonitor):
     """Detector untuk APD (Alat Pelindung Diri)"""
     
-    def __init__(self, model_path: str = "runs/train/apd_detection_combined3/weights/best.pt", db: Optional[APDDatabase] = None):
+    def __init__(
+        self,
+        model_path: str = "C:\\Users\\peres\\Downloads\\Monitoring-APD-Yolo-8\\runs\\train\\apd_detection_combined3\\weights\\best.pt",
+        db: Optional[APDDatabase] = None
+    ):
         """Initialize APD detector"""
         super().__init__()
         self.model_path = model_path

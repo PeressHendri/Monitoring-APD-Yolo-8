@@ -14,7 +14,7 @@ warnings.filterwarnings("ignore", category=FutureWarning)
 class NetworkAPDMonitor(APDDetector):
     """Network-enabled APD monitor dengan client management"""
     
-    def __init__(self, model_path: str = "runs/train/apd_detection_combined3/weights/best.pt"):
+    def __init__(self, model_path: str = "C:\\Users\\peres\\Downloads\\Monitoring-APD-Yolo-8\\runs\\train\\apd_detection_combined3\\weights\\best.pt"):
         super().__init__(model_path)
         self.clients = {}
         self.rate_limits = {}

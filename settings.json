@@ -7,15 +7,14 @@
   "alarm_enabled": true,
   "host": "0.0.0.0",
   "port": 5000,
-  "model_path": "runs/train/apd_detection_combined3/weights/best.pt",
-  "device": "cpu",
+  "model_path": "C:\\Users\\peres\\Downloads\\Monitoring-APD-Yolo-8\\runs\\train\\apd_detection_combined3\\weights\\best.pt",
+  "device": "cuda",
   "show_frames_on_monitor": true,
   "models": [
-    "runs/train/apd_detection_combined3/weights/best.pt",
-    "runs/train/chinstrap_combined/weights/best.pt"
+    "C:\\Users\\peres\\Downloads\\Monitoring-APD-Yolo-8\\runs\\train\\apd_detection_combined3\\weights\\best.pt"
   ],
-  "active_model_path": ["runs/train/apd_detection_combined3/weights/best.pt", "runs/train/chinstrap_combined/weights/best.pt"],
-  "ensemble_enabled": true,
+  "active_model_path": "C:\\Users\\peres\\Downloads\\Monitoring-APD-Yolo-8\\runs\\train\\apd_detection_combined3\\weights\\best.pt",
+  "ensemble_enabled": false,
   "helmet_conf_threshold": 0.25,
   "vest_conf_threshold": 0.15,
   "strip_conf_threshold": 0.10,
