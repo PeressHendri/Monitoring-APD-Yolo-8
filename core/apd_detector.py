@@ -337,41 +337,39 @@ class APDDetector(BaseMonitor):
         return processed_frame, detections
     
     def _draw_detections(self, frame: np.ndarray, detections: List[Dict]) -> np.ndarray:
-        """Draw detections pada frame"""
+        """Draw detections pada frame - hanya untuk pelanggaran"""
         processed_frame = frame.copy()
         
         for detection in detections:
             class_name = detection['class']
             confidence = detection['confidence']
             x1, y1, x2, y2 = detection['bbox']
+            class_name_lower = class_name.lower()
+            
+            # Cek apakah ini pelanggaran
+            is_violation = (
+                'no_helmet' in class_name_lower or class_name_lower in ['no helmet', 'no-helmet', 'no_helm'] or
+                'no_vest' in class_name_lower or class_name_lower in ['no vest', 'no-vest'] or
+                class_name_lower in ['bad-loose', 'bad_buckle', 'bad-buckle'] or
+                ('bad' in class_name_lower and ('loose' in class_name_lower or 'buckle' in class_name_lower))
+            )
+            
+            # Hanya gambar frame untuk pelanggaran
+            if not is_violation:
+                continue
             
             # Terjemahkan nama class untuk ditampilkan
-            class_name_lower = class_name.lower()
             if 'no_helmet' in class_name_lower or class_name_lower in ['no helmet', 'no-helmet', 'no_helm']:
                 display_name = 'Tidak Pakai Helm'
             elif 'no_vest' in class_name_lower or class_name_lower in ['no vest', 'no-vest']:
                 display_name = 'Tidak Pakai Rompi'
-            elif class_name_lower == 'helmet':
-                display_name = 'Helm'
-            elif class_name_lower == 'vest':
-                display_name = 'Rompi'
-            elif class_name_lower == 'good':
-                display_name = 'Tali Helm Terpasang'
             elif class_name_lower in ['bad-loose', 'bad_buckle', 'bad-buckle']:
                 display_name = 'Tali Helm Tidak Terpasang'
             else:
-                # Default: kapitalisasi awal kata untuk nama lain
                 display_name = class_name
 
-            # Determine color based on class
-            if 'helmet' in class_name.lower() and 'no' not in class_name.lower():
-                color = (0, 255, 0)  # Green for helmet
-            elif 'vest' in class_name.lower() and 'no' not in class_name.lower():
-                color = (0, 255, 255)  # Yellow for vest
-            elif 'good' in class_name.lower():
-                color = (0, 255, 0)  # Green for good chinstrap
-            else:
-                color = (0, 0, 255)  # Red for violations
+            # Warna merah untuk semua pelanggaran
+            color = (0, 0, 255)  # Red for violations
             
             # Draw bounding box
             cv2.rectangle(processed_frame, (x1, y1), (x2, y2), color, 2)
