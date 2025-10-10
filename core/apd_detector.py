@@ -160,7 +160,8 @@ class APDDetector(BaseMonitor):
         
         # Jalankan inferensi YOLO (semua model)
         t0 = time.time()
-        detection_conf_threshold = max(0.01, self.conf_threshold - 0.05)
+        # Gunakan threshold sesuai konfigurasi untuk meningkatkan akurasi
+        detection_conf_threshold = max(0.01, min(1.0, float(self.conf_threshold)))
         results = self._infer_results(frame, conf_threshold=detection_conf_threshold) or []
         t1 = time.time()
         self.inference_ms = (t1 - t0) * 1000.0
@@ -400,8 +401,16 @@ class APDDetector(BaseMonitor):
             # Draw bounding box
             cv2.rectangle(processed_frame, (x1, y1), (x2, y2), color, 2)
             
-            # Draw label
-            label = f"{display_name}: {confidence:.2f}"
+            # Draw label dengan estimasi jarak jika diaktifkan (class-aware)
+            distance_m = None
+            try:
+                distance_m = self.estimate_distance_m((x1, y1, x2, y2), processed_frame.shape, class_name)
+            except Exception:
+                distance_m = None
+            if distance_m is not None:
+                label = f"{display_name}: {confidence:.2f} | {distance_m} m"
+            else:
+                label = f"{display_name}: {confidence:.2f}"
             label_size = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 2)[0]
             cv2.rectangle(processed_frame, (x1, y1 - label_size[1] - 10), 
                          (x1 + label_size[0], y1), color, -1)

@@ -8,7 +8,7 @@
   "host": "0.0.0.0",
   "port": 5000,
   "model_path": "runs/train/apd_detection_combined3/weights/best.pt",
-  "device": "cpu",
+  "device": "cuda",
   "show_frames_on_monitor": true,
   "models": [
     "runs/train/apd_detection_combined3/weights/best.pt",
@@ -22,5 +22,12 @@
   "filter_other_objects": true,
   "nms_iou_threshold": 0.45,
   "nms_class_aware": false,
-  "nms_violation_bonus": 0.05
+  "nms_violation_bonus": 0.05,
+  "stable_threshold": 4,
+  "distance_enabled": true,
+  "focal_length_px": 800,
+  "person_ref_height_cm": 170,
+  "torso_ratio": 0.55,
+  "helmet_ratio": 0.12,
+  "head_ratio": 0.12
 }

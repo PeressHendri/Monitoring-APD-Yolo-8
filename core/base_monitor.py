@@ -38,7 +38,8 @@ class BaseMonitor(ABC):
         self.tracked_persons = {}
         self.person_counter = 0
         self.tracking_threshold = 100
-        self.stable_threshold = 3
+        # Stabilitas deteksi agar tidak mudah salah (configurable)
+        self.stable_threshold = int(self.settings.get('stable_threshold', 3))
         # Lock untuk state bersama agar thread-safe saat diakses dari beberapa thread (stream/API)
         self._state_lock = threading.Lock()
         
@@ -53,9 +54,10 @@ class BaseMonitor(ABC):
             'good', 'bad-loose', 'bad_loose', 'bad-buckle', 'bad_buckle'
         ]
         self.allowed_classes_lower = {c.lower() for c in self.allowed_classes}
-        self.helmet_conf_threshold = self.settings.get('helmet_conf_threshold', 0.15)
-        self.vest_conf_threshold = self.settings.get('vest_conf_threshold', 0.15)
-        self.strip_conf_threshold = self.settings.get('strip_conf_threshold', 0.10)
+        # Naikkan ambang default untuk akurasi lebih baik (bisa diturunkan via settings)
+        self.helmet_conf_threshold = float(self.settings.get('helmet_conf_threshold', 0.25))
+        self.vest_conf_threshold = float(self.settings.get('vest_conf_threshold', 0.20))
+        self.strip_conf_threshold = float(self.settings.get('strip_conf_threshold', 0.12))
         
         # Alarm/violation state
         self.last_violation_ts = 0.0
@@ -340,6 +342,46 @@ class BaseMonitor(ABC):
                 return False, confidence
         
         return True, confidence
+
+    def estimate_distance_m(self, bbox: Tuple[int, int, int, int], frame_shape: Tuple[int, int, int], class_name: Optional[str] = None) -> Optional[float]:
+        """Estimasi jarak menggunakan model pinhole dengan penyesuaian jenis objek.
+
+        Jika deteksi bukan full-body (contoh: helm, rompi/torso, chinstrap),
+        konversi tinggi bounding-box objek ke estimasi tinggi tubuh (H_image)
+        menggunakan rasio kalibrasi agar jarak lebih akurat.
+        Rumus: Z = (F [px] * H_real [cm]) / H_image [px].
+        """
+        try:
+            if not bool(self.settings.get('distance_enabled', False)):
+                return None
+
+            focal_length_px = float(self.settings.get('focal_length_px', 800))
+            person_ref_height_cm = float(self.settings.get('person_ref_height_cm', 170))
+
+            # Rasio default jika tidak ada di settings
+            torso_ratio = float(self.settings.get('torso_ratio', 0.55))  # tinggi torso thd tinggi orang
+            helmet_ratio = float(self.settings.get('helmet_ratio', 0.12)) # tinggi helm/kepala thd tinggi orang
+            head_ratio = float(self.settings.get('head_ratio', helmet_ratio))
+
+            x1, y1, x2, y2 = bbox
+            h_obj_px = max(1, y2 - y1)
+
+            # Hitung estimasi tinggi orang pada citra berdasarkan kelas terdeteksi
+            class_l = (class_name or '').lower()
+            if any(k in class_l for k in ['no_vest', 'no vest', 'no-vest', 'vest']):
+                h_image_px = h_obj_px / max(0.05, torso_ratio)
+            elif any(k in class_l for k in ['helmet', 'no_helmet', 'no helmet', 'no-helmet']):
+                h_image_px = h_obj_px / max(0.02, helmet_ratio)
+            elif any(k in class_l for k in ['good', 'bad', 'buckle', 'loose', 'strap']):
+                h_image_px = h_obj_px / max(0.02, head_ratio)
+            else:
+                # Asumsi bounding-box sudah mendekati full body
+                h_image_px = h_obj_px
+
+            z_cm = (focal_length_px * person_ref_height_cm) / float(max(1.0, h_image_px))
+            return round(z_cm / 100.0, 2)
+        except Exception:
+            return None
     
     def _calculate_iou(self, box1: Tuple, box2: Tuple) -> float:
         """Hitung Intersection over Union untuk dua bounding box"""
