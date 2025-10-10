@@ -1,14 +1,15 @@
 {
   "camera_source": 0,
-  "camera_type": "webcam",
+  "camera_type": "file",
   "rtsp_url": "rtsp://username:password@ip_address:port/stream_path",
   "http_url": "http://ip_address:port/video",
+  "video_file_path": "C:\\Users\\peres\\Downloads\\Monitoring-APD-Yolo-8\\sample.mp4",
   "conf_threshold": 0.3,
   "alarm_enabled": true,
   "host": "0.0.0.0",
   "port": 5000,
   "model_path": "runs/train/apd_detection_combined3/weights/best.pt",
-  "device": "cuda",
+  "device": "cpu",
   "show_frames_on_monitor": true,
   "models": [
     "runs/train/apd_detection_combined3/weights/best.pt",

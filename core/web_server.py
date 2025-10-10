@@ -159,7 +159,7 @@ class WebServer:
 
         @self.app.route('/api/set_camera', methods=['POST'])
         def api_set_camera():
-            """Setel camera source (webcam/RTSP/HTTP)"""
+            """Setel camera source (webcam/RTSP/HTTP/File video)"""
             try:
                 data = request.get_json(silent=True) or {}
                 camera_type = data.get('camera_type', 'webcam')
@@ -171,6 +171,9 @@ class WebServer:
                     self.detector.settings['rtsp_url'] = camera_source
                 elif camera_type == 'http':
                     self.detector.settings['http_url'] = camera_source
+                elif camera_type == 'file':
+                    # Terima path file video lokal
+                    self.detector.settings['video_file_path'] = str(camera_source)
                 else:
                     self.detector.settings['camera_source'] = int(camera_source)
                 

@@ -185,17 +185,23 @@ class BaseMonitor(ABC):
                     camera_source = self.settings.get('rtsp_url', 0)
                 elif camera_type == 'http':
                     camera_source = self.settings.get('http_url', 0)
+                elif camera_type == 'file':
+                    camera_source = self.settings.get('video_file_path') or self.settings.get('camera_source', 0)
                 else:
                     camera_source = self.settings.get('camera_source', 0)
             
             print(f"🔄 Mencoba koneksi ke: {camera_source}")
             
-            # Coba camera source (bisa index atau RTSP/HTTP URL)
+            # Coba camera source (bisa index, file path, atau RTSP/HTTP URL)
+            camera_type_eff = self.settings.get('camera_type', 'webcam')
             if isinstance(camera_source, str) and camera_source.startswith(('rtsp://', 'http://', 'https://')):
                 # RTSP/HTTP stream
                 self.camera = cv2.VideoCapture(camera_source)
                 # Set buffer size untuk RTSP (mengurangi delay)
                 self.camera.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+            elif isinstance(camera_source, str) and (camera_type_eff == 'file' or os.path.splitext(str(camera_source))[-1].lower() in ['.mp4', '.avi', '.mov', '.mkv']):
+                # Video file
+                self.camera = cv2.VideoCapture(camera_source)
             else:
                 # Camera index (webcam)
                 self.camera = cv2.VideoCapture(int(camera_source))
@@ -263,15 +269,25 @@ class BaseMonitor(ABC):
         try:
             ret, frame = self.camera.read()
             if not ret or frame is None or frame.size == 0:
-                print("⚠️ Camera error, attempting restart...")
-                self.stop_camera()
-                time.sleep(1)
-                if self.start_camera():
-                    ret, frame = self.camera.read()
-                    if not ret or frame is None or frame.size == 0:
+                # Jika sumber adalah file video, coba loop ke awal
+                camera_type_eff = self.settings.get('camera_type', 'webcam')
+                if camera_type_eff == 'file' and self.camera:
+                    try:
+                        self.camera.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                        ret, frame = self.camera.read()
+                    except Exception:
+                        ret = False
+                
+                if not ret or frame is None or frame.size == 0:
+                    print("⚠️ Camera error, attempting restart...")
+                    self.stop_camera()
+                    time.sleep(1)
+                    if self.start_camera():
+                        ret, frame = self.camera.read()
+                        if not ret or frame is None or frame.size == 0:
+                            return self._generate_demo_frame()
+                    else:
                         return self._generate_demo_frame()
-                else:
-                    return self._generate_demo_frame()
             
             return frame
             
