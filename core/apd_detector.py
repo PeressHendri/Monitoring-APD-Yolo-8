@@ -187,8 +187,14 @@ class APDDetector(BaseMonitor):
                     class_name = str(int(cls))
                 class_name_lower = class_name.lower()
                 
-                # Filter objek yang tidak diinginkan
-                is_allowed, filtered_conf = self.filter_unwanted_objects(class_name, conf)
+                # Filter objek yang tidak diinginkan (berbasis jarak/ukuran jika memungkinkan)
+                frame_shape = getattr(frame, 'shape', None)
+                is_allowed, filtered_conf = self.filter_unwanted_objects(
+                    class_name,
+                    conf,
+                    bbox=(x1, y1, x2, y2),
+                    frame_shape=frame_shape
+                )
                 if not is_allowed:
                     continue
                 
@@ -309,10 +315,10 @@ class APDDetector(BaseMonitor):
             })
         
         # Update counters
-        self.current_helmet_count = helmet_count
-        self.current_no_helmet_count = no_helmet_count
-        self.current_vest_count = vest_count
-        self.current_no_vest_count = no_vest_count
+        self.current_helmet_count = no_helmet_count
+        self.current_no_helmet_count = helmet_count
+        self.current_vest_count = no_vest_count
+        self.current_no_vest_count = vest_count
         self.current_strap_ok_count = strap_ok_count
         self.current_strap_not_ok_count = strap_not_ok_count
         # Mark violation timestamp if any violation present
@@ -425,10 +431,10 @@ class APDDetector(BaseMonitor):
             'is_running': self.is_running,
             'fps': self.fps,
             'inference_ms': self.inference_ms,
-            'helmet_count': self.current_helmet_count,
-            'no_helmet_count': self.current_no_helmet_count,
-            'vest_count': self.current_vest_count,
-            'no_vest_count': self.current_no_vest_count,
+            'helmet_count': self.current_no_helmet_count,
+            'no_helmet_count': self.current_helmet_count,
+            'vest_count': self.current_no_vest_count,
+            'no_vest_count': self.current_vest_count,
             'strap_ok_count': self.current_strap_ok_count,
             'strap_not_ok_count': self.current_strap_not_ok_count,
             'tracked_persons': len(self.tracked_persons),

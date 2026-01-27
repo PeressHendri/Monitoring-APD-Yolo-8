@@ -1,34 +1,54 @@
 {
-  "camera_source": 0,
-  "camera_type": "file",
-  "rtsp_url": "rtsp://username:password@ip_address:port/stream_path",
+  "camera_source": 1,
+  "camera_type": "webcam",
+  "rtsp_url": "rtsp://service:cctv@172.19.156.152/live.sdp",
   "http_url": "http://ip_address:port/video",
-  "video_file_path": "C:\\Users\\peres\\Downloads\\Monitoring-APD-Yolo-8\\sample.mp4",
-  "conf_threshold": 0.3,
+  "video_file_path": "C:\\Users\\RizalZidan\\Downloads\\Monitoring-APD-Yolo-8\\sample.mp4",
+  "conf_threshold": 0.02,
   "alarm_enabled": true,
   "host": "0.0.0.0",
   "port": 5000,
-  "model_path": "runs/train/apd_detection_combined3/weights/best.pt",
-  "device": "cpu",
+  "model_path": "runs/train/apd_detection_combined3/best.pt",
+  "device": "cuda",
   "show_frames_on_monitor": true,
   "models": [
-    "runs/train/apd_detection_combined3/weights/best.pt",
-    "runs/train/chinstrap_combined/weights/best.pt"
+    "runs/train/apd_detection_improved/weights/best.pt"
+    
   ],
-  "active_model_path": ["runs/train/apd_detection_combined3/weights/best.pt", "runs/train/chinstrap_combined/weights/best.pt"],
+  "active_model_path": [
+    "runs/train/apd_detection_improved/weights/best.pt"
+    
+  ],
   "ensemble_enabled": true,
-  "helmet_conf_threshold": 0.25,
+  "helmet_conf_threshold": 0.02,
   "vest_conf_threshold": 0.15,
-  "strip_conf_threshold": 0.10,
+  "strip_conf_threshold": 0.1,
+  
   "filter_other_objects": true,
   "nms_iou_threshold": 0.45,
   "nms_class_aware": false,
   "nms_violation_bonus": 0.05,
-  "stable_threshold": 4,
+  "stable_threshold": 3,
   "distance_enabled": true,
   "focal_length_px": 800,
   "person_ref_height_cm": 170,
   "torso_ratio": 0.55,
   "helmet_ratio": 0.12,
-  "head_ratio": 0.12
+  "head_ratio": 0.12,
+  "distance_adaptive_enabled": true,
+  "adaptive_min_object_scale": 0.08,
+  "adaptive_max_object_scale": 0.30,
+  "adaptive_far_conf_bonus": 0.12,
+  "adaptive_near_conf_relax": 0.0,
+  "detection_stability_enabled": true,
+  "min_detection_frames": 2,
+  "confidence_smoothing": true,
+  "output_file": "rtsp_output.mp4",
+  "fps": 20.0,
+  "rtsp_buffer_size": 1,
+  "rtsp_timeout": 3000,
+  "rtsp_optimization": true,
+  "rtsp_skip_old_frames": true,
+  "detection_skip_frames": 2,
+  "vest_scale": 0.85
 }

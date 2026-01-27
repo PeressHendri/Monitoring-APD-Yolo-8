@@ -7,6 +7,7 @@ import threading
 import platform
 from abc import ABC, abstractmethod
 from typing import Dict, List, Tuple, Optional, Any
+from ultralytics import YOLO
 
 
 class BaseMonitor(ABC):
@@ -25,6 +26,14 @@ class BaseMonitor(ABC):
         self.model = None
         self.conf_threshold = self.settings.get('conf_threshold', 0.3)
         self.device = self.settings.get('device', 'cpu')
+        
+        # RTSP Configuration
+        self.rtsp_url = self.settings.get('rtsp_url', 'rtsp://service:cctv@172.19.156.152/live.sdp')
+        self.output_file = self.settings.get('output_file', 'output.mp4')
+        self.fps = self.settings.get('fps', 20.0)
+        self.video_writer = None
+        self.frame_width = 0
+        self.frame_height = 0
         
         # Statistik deteksi
         self.current_helmet_count = 0
@@ -59,6 +68,10 @@ class BaseMonitor(ABC):
         self.vest_conf_threshold = float(self.settings.get('vest_conf_threshold', 0.20))
         self.strip_conf_threshold = float(self.settings.get('strip_conf_threshold', 0.12))
         
+        # Load YOLO model untuk RTSP detection
+        self.model_path = self.settings.get('model_path', 'runs/train/apd_detection_combined3/weights/best.pt')
+        self._load_yolo_model()
+        
         # Alarm/violation state
         self.last_violation_ts = 0.0
         self.last_global_alarm_ts = 0.0
@@ -68,6 +81,19 @@ class BaseMonitor(ABC):
         self._alarm_lock = threading.Lock()
         self._alarm_sound = None
         self._alarm_channel = None
+
+    def _load_yolo_model(self):
+        """Load YOLO model untuk deteksi APD"""
+        try:
+            if os.path.exists(self.model_path):
+                self.model = YOLO(self.model_path)
+                print(f"✅ YOLO model loaded: {self.model_path}")
+            else:
+                print(f"⚠️ Model file not found: {self.model_path}")
+                self.model = None
+        except Exception as e:
+            print(f"❌ Error loading YOLO model: {e}")
+            self.model = None
 
     def save_settings(self) -> None:
         """Simpan settings ke file konfigurasi dengan aman."""
@@ -257,6 +283,15 @@ class BaseMonitor(ABC):
         self.is_running = False
         print("📹 Kamera dihentikan")
     
+    def stop_rtsp_detection(self):
+        """Stop RTSP detection dan cleanup"""
+        self.is_running = False
+        if self.video_writer:
+            self.video_writer.release()
+            self.video_writer = None
+        cv2.destroyAllWindows()
+        print("📹 RTSP detection dihentikan")
+    
     def get_frame(self) -> Optional[np.ndarray]:
         """Get frame dari camera dengan auto-restart dan mode demo"""
         if not self.is_running:
@@ -335,8 +370,12 @@ class BaseMonitor(ABC):
                 self.fps = 1.0 / time_diff
         self.last_frame_time = current_time
     
-    def filter_unwanted_objects(self, class_name: str, confidence: float) -> Tuple[bool, float]:
-        """Filter objek yang tidak diinginkan"""
+    def filter_unwanted_objects(self, class_name: str, confidence: float, bbox: Optional[Tuple[int, int, int, int]] = None, frame_shape: Optional[Tuple[int, int, int]] = None) -> Tuple[bool, float]:
+        """Filter objek yang tidak diinginkan dengan threshold adaptif berbasis jarak/ukuran.
+
+        Jika `bbox` dan `frame_shape` diberikan, ambang minimal akan dinaikkan untuk objek
+        yang kecil/jauh agar mengurangi false positive pada jarak jauh.
+        """
         if not self.filter_other_objects:
             return True, confidence
         
@@ -347,14 +386,48 @@ class BaseMonitor(ABC):
             print(f"🚫 FILTERED: {class_name} (not in allowed classes)")
             return False, confidence
         
-        # Apply confidence thresholds for different APD types
-        if 'helmet' in class_name.lower() or 'vest' in class_name.lower():
-            if confidence < self.helmet_conf_threshold:
-                print(f"🚫 APD FILTERED: {class_name} confidence {confidence:.3f} below threshold {self.helmet_conf_threshold}")
+        # Threshold dasar per tipe
+        base_apd_thr = float(self.helmet_conf_threshold) if ('helmet' in class_name.lower() or 'vest' in class_name.lower()) else None
+        base_strip_thr = float(self.strip_conf_threshold) if ('good' in class_name.lower() or 'bad' in class_name.lower() or 'loose' in class_name.lower() or 'buckle' in class_name.lower()) else None
+
+        # Adaptasi berbasis ukuran objek (proxy jarak)
+        adaptive_enabled = bool(self.settings.get('distance_adaptive_enabled', True))
+        if adaptive_enabled and bbox is not None and frame_shape is not None and len(frame_shape) >= 2:
+            try:
+                frame_h = max(1, int(frame_shape[0]))
+                y1 = int(bbox[1]); y2 = int(bbox[3])
+                obj_h = max(1, y2 - y1)
+                obj_scale = float(obj_h) / float(frame_h)  # 0..1 proporsi tinggi bbox
+                # Parameter adaptasi
+                min_scale = float(self.settings.get('adaptive_min_object_scale', 0.08))  # dianggap jauh bila < nilai ini
+                max_scale = float(self.settings.get('adaptive_max_object_scale', 0.30))  # dianggap dekat bila > nilai ini
+                far_bonus = float(self.settings.get('adaptive_far_conf_bonus', 0.12))    # tambahkan kebutuhan conf hingga +0.12 saat sangat kecil
+                near_relax = float(self.settings.get('adaptive_near_conf_relax', 0.00))  # longgarkan sedikit saat sangat besar
+
+                # Hitung penyesuaian: kecil -> +bonus, besar -> -relax
+                if obj_scale <= min_scale:
+                    adj = far_bonus
+                elif obj_scale >= max_scale:
+                    adj = -abs(near_relax)
+                else:
+                    # Interpolasi linear antara +far_bonus ke -near_relax
+                    t = (obj_scale - min_scale) / max(1e-6, (max_scale - min_scale))
+                    adj = far_bonus * (1.0 - t) - abs(near_relax) * t
+            except Exception:
+                adj = 0.0
+        else:
+            adj = 0.0
+
+        # Terapkan threshold akhir
+        if base_apd_thr is not None:
+            final_thr = max(0.01, min(1.0, base_apd_thr + adj))
+            if confidence < final_thr:
+                print(f"🚫 APD FILTERED: {class_name} conf {confidence:.3f} < thr {final_thr:.3f} (base {base_apd_thr:.3f}, adj {adj:+.3f})")
                 return False, confidence
-        elif 'good' in class_name.lower() or 'bad' in class_name.lower() or 'loose' in class_name.lower() or 'buckle' in class_name.lower():
-            if confidence < self.strip_conf_threshold:
-                print(f"🚫 STRIP FILTERED: {class_name} confidence {confidence:.3f} below threshold {self.strip_conf_threshold}")
+        elif base_strip_thr is not None:
+            final_thr = max(0.01, min(1.0, base_strip_thr + adj))
+            if confidence < final_thr:
+                print(f"🚫 STRIP FILTERED: {class_name} conf {confidence:.3f} < thr {final_thr:.3f} (base {base_strip_thr:.3f}, adj {adj:+.3f})")
                 return False, confidence
         
         return True, confidence
@@ -387,7 +460,8 @@ class BaseMonitor(ABC):
             if any(k in class_l for k in ['no_vest', 'no vest', 'no-vest', 'vest']):
                 h_image_px = h_obj_px / max(0.05, torso_ratio)
             elif any(k in class_l for k in ['helmet', 'no_helmet', 'no helmet', 'no-helmet']):
-                h_image_px = h_obj_px / max(0.02, helmet_ratio)
+                # Gunakan torso_ratio seperti vest agar jarak ukur sama
+                h_image_px = h_obj_px / max(0.05, torso_ratio)
             elif any(k in class_l for k in ['good', 'bad', 'buckle', 'loose', 'strap']):
                 h_image_px = h_obj_px / max(0.02, head_ratio)
             else:
@@ -464,10 +538,134 @@ class BaseMonitor(ABC):
         for person_id in persons_to_remove:
             print(f"🧹 Cleaned up old person: {person_id}")
     
+    def start_rtsp_detection(self):
+        """Start RTSP stream detection dengan YOLO model"""
+        if not self.model:
+            print("❌ YOLO model not loaded")
+            return False
+            
+        cap = cv2.VideoCapture(self.rtsp_url)
+        if not cap.isOpened():
+            print("❌ Tidak bisa membuka RTSP stream")
+            return False
+
+        # Ambil ukuran frame pertama
+        ret, frame = cap.read()
+        if not ret:
+            print("❌ Tidak ada frame dari RTSP stream")
+            cap.release()
+            return False
+
+        h, w = frame.shape[:2]
+        self.frame_width = w
+        self.frame_height = h
+        
+        # Setup video writer
+        fourcc = cv2.VideoWriter_fourcc(*'mp4v')
+        self.video_writer = cv2.VideoWriter(self.output_file, fourcc, self.fps, (w, h))
+
+        print("✅ RTSP stream berhasil dibuka. Tekan 'q' untuk keluar.")
+        self.is_running = True
+
+        try:
+            while self.is_running:
+                ret, frame = cap.read()
+                if not ret:
+                    print("⚠️ Gagal ambil frame")
+                    break
+
+                # === Jalankan deteksi YOLO pada frame dengan threshold ===
+                results = self.model(frame, stream=True, verbose=False, conf=self.conf_threshold)
+
+                for r in results:
+                    boxes = r.boxes
+                    if boxes is not None:
+                        for box in boxes:
+                            x1, y1, x2, y2 = map(int, box.xyxy[0])  # bounding box
+                            conf = float(box.conf[0])              # confidence
+                            cls = int(box.cls[0])                  # class id
+                            label = self.model.names[cls]          # class name
+
+                            # Apply class-specific threshold filtering
+                            should_show, adjusted_conf = self.filter_unwanted_objects(
+                                label, conf, (x1, y1, x2, y2), frame.shape
+                            )
+                            
+                            if should_show:
+                                # Tentukan warna berdasarkan kelas
+                                color = self._get_detection_color(label)
+                                
+                                # Gambar kotak + teks
+                                cv2.rectangle(frame, (x1, y1), (x2, y2), color, 2)
+                                cv2.putText(
+                                    frame,
+                                    f"{label} {adjusted_conf:.2f}",
+                                    (x1, y1 - 10),
+                                    cv2.FONT_HERSHEY_SIMPLEX,
+                                    0.7,
+                                    color,
+                                    2
+                                )
+
+                # === Tampilkan frame ===
+                cv2.imshow("RTSP APD Detection", frame)
+
+                # Simpan ke file
+                if self.video_writer:
+                    self.video_writer.write(frame)
+
+                # Tekan q untuk berhenti
+                if cv2.waitKey(1) & 0xFF == ord('q'):
+                    break
+
+        except KeyboardInterrupt:
+            print("🛑 Detection stopped by user")
+        except Exception as e:
+            print(f"❌ Error during detection: {e}")
+        finally:
+            # Cleanup
+            cap.release()
+            if self.video_writer:
+                self.video_writer.release()
+            cv2.destroyAllWindows()
+            self.is_running = False
+            print("📹 RTSP detection stopped")
+
+    def _get_detection_color(self, label: str) -> Tuple[int, int, int]:
+        """Tentukan warna bounding box berdasarkan kelas deteksi"""
+        label_lower = label.lower()
+        
+        # Warna untuk pelanggaran (merah)
+        if any(k in label_lower for k in ['no_helmet', 'no helmet', 'no-helmet', 'no_vest', 'no vest', 'no-vest', 'bad', 'loose']):
+            return (0, 0, 255)  # Merah
+        # Warna untuk kepatuhan (hijau)
+        elif any(k in label_lower for k in ['helmet', 'vest', 'good']):
+            return (0, 255, 0)  # Hijau
+        # Warna default (biru)
+        else:
+            return (255, 0, 0)  # Biru
+    
     @abstractmethod
     def process_frame(self, frame: np.ndarray) -> Tuple[np.ndarray, List[Dict]]:
         """Process frame untuk deteksi - harus diimplementasikan oleh subclass"""
         pass
+    
+    def get_rtsp_status(self) -> Dict[str, Any]:
+        """Get status RTSP detection"""
+        return {
+            'is_running': self.is_running,
+            'rtsp_url': self.rtsp_url,
+            'output_file': self.output_file,
+            'fps': self.fps,
+            'frame_width': self.frame_width,
+            'frame_height': self.frame_height,
+            'model_loaded': self.model is not None,
+            'model_path': self.model_path,
+            'conf_threshold': self.conf_threshold,
+            'helmet_conf_threshold': self.helmet_conf_threshold,
+            'vest_conf_threshold': self.vest_conf_threshold,
+            'strip_conf_threshold': self.strip_conf_threshold
+        }
     
     @abstractmethod
     def get_status(self) -> Dict[str, Any]:
